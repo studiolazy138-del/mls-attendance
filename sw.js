@@ -1,7 +1,7 @@
 // MLS Attendance service worker.
 // Network-first for app files, so every update reaches phones on the next open.
-const CACHE = 'mls-shell-v1';
-const SHELL = ['./', 'index.html', 'styles.css?v=1', 'app.js?v=1', 'config.js?v=1',
+const CACHE = 'mls-shell-v2';
+const SHELL = ['./', 'index.html', 'styles.css?v=2', 'app.js?v=2', 'config.js?v=2',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo-white.png'];
 
 self.addEventListener('install', (e) => {
@@ -29,19 +29,17 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-// Ready for phone notifications (next step)
 self.addEventListener('push', (e) => {
   let data = {};
   try { data = e.data ? e.data.json() : {}; } catch (_) { data = { body: e.data && e.data.text() }; }
   e.waitUntil(self.registration.showNotification(data.title || 'Mr Lazy Studio', {
-    body: data.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
-    image: data.image, data: { url: data.url || './' }
+    body: data.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: data.url || './' }
   }));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((list) => {
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     for (const c of list) { if ('focus' in c) return c.focus(); }
     return self.clients.openWindow(e.notification.data.url || './');
   }));
