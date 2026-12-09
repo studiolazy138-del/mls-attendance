@@ -60,7 +60,14 @@ function deviceId() {
 function greeting() { const h = istParts(nowMs()).hh; return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 const firstName = (n) => String(n || '').split(' ')[0];
 const isBirthday = (dob, day) => dob && dob.slice(5) === day.slice(5);
-const joinDay = (p) => (p && p.created_at ? new Date(p.created_at).toLocaleDateString('en-CA', { timeZone: TZ }) : null);
+const joinDay = (p) => (p && p.joined_on ? p.joined_on : p && p.created_at ? new Date(p.created_at).toLocaleDateString('en-CA', { timeZone: TZ }) : null);
+const lastDayOf = (uid) => { const r = (S.data.resign || []).find((x) => x.user_id === uid && x.status === 'accepted'); return r ? r.final_last_day : null; };
+const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+const fmtN = (n) => { const v = Math.round((Number(n) || 0) * 10) / 10; return String(v); };
+const maskAcc = (a) => (a ? 'XXXX' + String(a).slice(-4) : '—');
+const inProbation = (p, day = todayStr()) => !!(p && p.probation_until && day <= p.probation_until);
+function addMonths(s, n) { const [y, m, d] = s.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1 + n, d)); return dt.toISOString().slice(0, 10); }
+const JOB_TITLES = ['Video Editor', 'Motion Graphics Designer', '3D Artist', 'Graphic Designer', 'AI Content Creator', 'Social Media Manager', 'Marketing Executive', 'Business Development Executive', 'Project Coordinator', 'Intern'];
 const isManager = () => S.me && S.me.role === 'manager';
 
 const ICON = {
@@ -92,7 +99,10 @@ const ICON = {
   gift: '<rect x="3" y="8" width="18" height="4"/><path d="M12 8v13M19 12v9H5v-9M12 8H7.5a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8zM12 8h4.5a2.5 2.5 0 0 0 0-5C13 3 12 8 12 8z"/>',
   sign: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>'
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+  wallet: '<path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 13.5h2"/>',
+  rupee: '<path d="M6 4h12M6 9h12M14.5 4c3.5 0 3.5 10 0 10H6l8 7"/>',
+  idcard: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.5 16a3.5 3.5 0 0 1 7 0M15 10h3M15 13h3"/>'
 };
 const ic = (n, s = 22) => `<svg class="i" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true">${ICON[n]}</svg>`;
 
@@ -113,8 +123,8 @@ const ERR = {
   SELFIE_MISSING: 'The photo could not be uploaded. Check your internet connection and try again.',
   NOT_IN: 'Please check in first.',
   ALREADY_OUT: 'You have already checked out today.',
-  RULES_NOT_ACCEPTED: 'Please review and accept the rule book first.',
-  RULES_CHANGED: 'The rule book has been updated. Please review it again.',
+  RULES_NOT_ACCEPTED: 'Please review and accept the Employee Handbook first.',
+  RULES_CHANGED: 'The Employee Handbook has been updated. Please review it again.',
   NAME_REQUIRED: 'Please type your full name.',
   FACE_NOT_ENROLLED: 'Face verification is not set up yet.',
   FACE_PENDING: 'Your face verification is awaiting approval.',
@@ -137,7 +147,31 @@ const ERR = {
   CANNOT_CANCEL: 'This request can no longer be cancelled.',
   MANAGER_ONLY: 'Only the manager can do this.',
   NOT_PENDING: 'This item has already been processed.',
-  MONTH_NOT_CLOSED: 'This month is not complete yet.'
+  MONTH_NOT_CLOSED: 'This month is not complete yet.',
+  NOTICE_PERIOD: 'Your last working day must be at least 30 days from today (notice period).',
+  EMPLOYMENT_ENDED: 'Your employment has ended. Check-in is no longer available.',
+  PHONE_INVALID: 'Please enter a valid 10-digit mobile number.',
+  DOB_INVALID: 'Please enter a valid date of birth.',
+  JOB_REQUIRED: 'Please enter the job title.',
+  JOIN_REQUIRED: 'Please enter the joining date.',
+  SALARY_INVALID: 'Please enter a valid monthly salary.',
+  BANK_REQUIRED: 'Please enter the account holder name and bank name.',
+  ACCOUNT_INVALID: 'Please enter a valid bank account number (digits only).',
+  IFSC_INVALID: 'Please enter a valid IFSC code (for example HDFC0001234).',
+  UPI_INVALID: 'Please enter a valid UPI ID (for example name@okhdfc).',
+  PROFILE_INVALID: 'Some details are not valid. Please check the form.',
+  PROBATION_INVALID: 'Probation cannot end before the joining date.',
+  CHANGE_PENDING: 'You already have a change request awaiting approval.',
+  NO_CHANGES: 'Nothing has changed.',
+  HALF_REQUIRED: 'Please choose first half or second half.',
+  ALREADY_PAID: 'Salary for this month is already marked as paid.',
+  ADJ_NOTE_REQUIRED: 'Please add a note for the adjustment.',
+  LETTER_ISSUED: 'The experience letter has already been issued.',
+  BEFORE_LAST_DAY: 'The experience letter can be issued on or after the last working day.',
+  HANDOVER_INCOMPLETE: 'Please confirm all handover items first.',
+  DATE_REQUIRED: 'Please choose a date.',
+  BAD_VALUE: 'Please check the values.',
+  NOT_FOUND: 'This item could not be found.'
 };
 function errMsg(e) {
   if (e instanceof UserErr) return e.message;
@@ -327,6 +361,8 @@ async function start() {
     ]);
     if (ss.error) throw ss.error;
     S.state = ss.data;
+    if (S.state && !S.state.allowed && pr.data && ['new', 'rejected'].includes(S.state.status)) { S.me = pr.data; return registrationForm(); }
+    if (S.state && !S.state.allowed && pr.data && S.state.status === 'pending') { S.me = pr.data; return registrationPending(); }
     if (!S.state || !S.state.allowed || !pr.data) return renderBlocked('Your account is not active. Please contact your manager.');
     if (S.state.device === 'mismatch') return renderBlocked(isManagerRole(pr.data) ? 'Your account is already active on 2 devices. Sign out on one of them or reset devices in Supabase.' : 'This account is registered on another device. Ask your manager to reset your device, then sign in again.');
     S.me = pr.data; S.settings = st.data; S.holidays = hol.data || [];
@@ -367,13 +403,14 @@ function render() {
 function openPage(renderFn) { S.page = { render: renderFn }; window.scrollTo(0, 0); renderFn(); }
 function closePage() { S.page = null; window.scrollTo(0, 0); render(); }
 function pageHead(title) { return `<div class="row"><button class="btn ghost icon" id="back" aria-label="Back">${ic('left', 20)}</button><h1 class="title" style="font-size:20px">${esc(title)}</h1></div>`; }
-function mountPage(html) { $app.innerHTML = `<main class="screen plain">${html}</main>`; bind('#back', 'click', closePage); }
+function mountPage(html) { applyFestival(); $app.innerHTML = `<main class="screen plain">${html}</main>`; bind('#back', 'click', closePage); }
 
 function tabs(list) {
   return `<nav class="tabs"><div class="inner" style="grid-template-columns:repeat(${list.length},1fr)">${list.map((t) =>
     `<button data-tab="${t.id}" class="${S.tab === t.id ? 'on' : ''}" aria-label="${t.label}">${ic(t.icon)}${t.label}${t.badge ? `<span class="dot">${t.badge}</span>` : ''}</button>`).join('')}</div></nav>`;
 }
 function mount(html) {
+  applyFestival();
   $app.innerHTML = html;
   bind('[data-tab]', 'click', (e) => { S.tab = e.currentTarget.dataset.tab; render(); window.scrollTo(0, 0); });
   bind('[data-refresh]', 'click', async () => { await refresh(); toast('Updated'); });
@@ -382,7 +419,8 @@ const refreshBtn = () => `<button class="btn ghost icon" data-refresh aria-label
 
 /* ================= login / blocked ================= */
 function renderLogin() {
-  stopWatch(); clearInterval(S.clock); closeModal();
+  stopWatch(); clearInterval(S.clock); closeModal(); applyFestival();
+  const oauthErr = new URLSearchParams(location.hash.slice(1) || location.search.slice(1)).get('error_description');
   $app.innerHTML = `
   <div style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:24px;padding:48px 30px 20px">
     <img class="logo" src="icons/logo-white.png" alt="Mr Lazy Studio logo">
@@ -392,12 +430,23 @@ function renderLogin() {
     </div>
     <p class="muted">We don’t rush good work.</p>
   </div>
-  <form id="lf" style="padding:8px 24px 36px;display:flex;flex-direction:column;gap:14px" autocomplete="on">
-    <div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required></div>
-    <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
-    <button class="btn primary" id="lb" type="submit">Sign in</button>
-    <p class="tiny muted" style="text-align:center">Forgot your password? Contact your manager.</p>
-  </form>`;
+  <div style="padding:8px 24px 36px;display:flex;flex-direction:column;gap:14px">
+    <button class="btn google" id="gbtn" type="button">${GOOGLE_G}Continue with Google</button>
+    <p class="tiny muted" style="text-align:center">New employees: sign in with your Google account to register.</p>
+    <button class="btn ghost small" id="mgrin" type="button" style="align-self:center">Manager sign-in with email</button>
+    <form id="lf" style="display:none;flex-direction:column;gap:14px" autocomplete="on">
+      <div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
+      <button class="btn primary" id="lb" type="submit">Sign in</button>
+    </form>
+  </div>`;
+  if (oauthErr) toast(oauthErr.includes('Signups not allowed') ? 'New registrations are closed. Please contact your manager.' : oauthErr, true);
+  bind('#gbtn', 'click', async (e) => {
+    e.currentTarget.disabled = true;
+    const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } });
+    if (error) { toast(errMsg(error), true); e.currentTarget.disabled = false; }
+  });
+  bind('#mgrin', 'click', (e) => { e.currentTarget.style.display = 'none'; document.getElementById('lf').style.display = 'flex'; document.getElementById('em').focus(); });
   document.getElementById('lf').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = document.getElementById('lb'); btn.disabled = true; btn.textContent = 'Signing in…';
@@ -405,6 +454,69 @@ function renderLogin() {
     if (error) { toast(errMsg(error), true); btn.disabled = false; btn.textContent = 'Sign in'; return; }
     S.session = data.session; await start();
   });
+}
+const GOOGLE_G = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
+/* ================= registration (new employees) ================= */
+function registrationForm() {
+  stopWatch(); clearInterval(S.clock); applyFestival();
+  const p = S.me, rej = S.state.status === 'rejected', editing = S.state.status === 'pending';
+  const v = (k) => esc(p[k] ?? '');
+  $app.innerHTML = `<main class="screen plain">
+    <div class="row"><img src="icons/logo-white.png" alt="" style="width:40px;height:40px"><div class="col" style="gap:2px"><p class="eyebrow">Mr Lazy Studio</p><h1 class="title" style="font-size:22px">${editing ? 'Edit your details' : 'Employee registration'}</h1></div></div>
+    ${rej ? `<div class="card bad"><p class="small"><b>Changes needed:</b> ${esc(S.state.note || 'Please review your details.')}</p></div>` : ''}
+    <p class="soft small">Fill in your details. The manager will verify them before your account is activated. Signed in as ${esc(p.email)}.</p>
+    <div class="card"><p class="eyebrow">Personal</p>
+      <div class="field"><label for="f_name">Full name (as per bank / ID)</label><input id="f_name" autocomplete="name" value="${v('name')}"></div>
+      <div class="field"><label for="f_phone">Mobile number</label><input id="f_phone" type="tel" inputmode="numeric" maxlength="10" placeholder="10 digits" value="${v('phone')}"></div>
+      <div class="field"><label for="f_dob">Date of birth</label><input id="f_dob" type="date" max="${addDays(todayStr(), -15 * 365)}" value="${v('dob')}"></div></div>
+    <div class="card"><p class="eyebrow">Job</p>
+      <div class="field"><label for="f_job">Role / job title</label><input id="f_job" list="jobs" placeholder="e.g. Video Editor" value="${v('job_title')}"><datalist id="jobs">${JOB_TITLES.map((j) => `<option value="${j}">`).join('')}</datalist></div>
+      <div class="field"><label for="f_join">Joining date</label><input id="f_join" type="date" value="${v('joined_on')}"></div>
+      <div class="field"><label for="f_sal">Monthly salary (₹)</label><input id="f_sal" type="number" inputmode="numeric" min="1" step="1" placeholder="e.g. 20000" value="${p.salary ? Math.round(p.salary) : ''}"></div></div>
+    <div class="card"><p class="eyebrow">Salary payment</p>
+      <div class="field"><label for="f_holder">Account holder name</label><input id="f_holder" value="${v('bank_holder')}"></div>
+      <div class="field"><label for="f_bank">Bank name</label><input id="f_bank" placeholder="e.g. HDFC Bank" value="${v('bank_name')}"></div>
+      <div class="field"><label for="f_acc">Account number</label><input id="f_acc" inputmode="numeric" autocomplete="off" value="${v('bank_account')}"></div>
+      <div class="field"><label for="f_acc2">Confirm account number</label><input id="f_acc2" inputmode="numeric" autocomplete="off" value="${v('bank_account')}"></div>
+      <div class="field"><label for="f_ifsc">IFSC code</label><input id="f_ifsc" autocapitalize="characters" maxlength="11" placeholder="e.g. HDFC0001234" value="${v('bank_ifsc')}"></div>
+      <div class="field"><label for="f_upi">UPI ID (optional)</label><input id="f_upi" autocapitalize="none" placeholder="e.g. name@okhdfc" value="${v('upi_id')}"></div></div>
+    <label class="check"><input type="checkbox" id="f_ok"> I confirm that these details are correct. Salary will be paid to this account.</label>
+    <button class="btn primary" id="f_go" disabled>${editing ? 'Save changes' : 'Submit for approval'}</button>
+    ${editing ? '<button class="btn ghost" id="f_cancel">Cancel</button>' : ''}
+    <button class="btn danger" id="lo">Sign out</button></main>`;
+  bind('#f_ok', 'change', (e) => { document.getElementById('f_go').disabled = !e.currentTarget.checked; });
+  bind('#lo', 'click', () => sb.auth.signOut());
+  bind('#f_cancel', 'click', registrationPending);
+  bind('#f_go', 'click', async (e) => {
+    const b = e.currentTarget;
+    if (val('f_acc').replace(/\s/g, '') !== val('f_acc2').replace(/\s/g, '')) return toast('Account numbers do not match.', true);
+    const data = { name: val('f_name').trim(), phone: val('f_phone').trim(), dob: val('f_dob') || null, job_title: val('f_job').trim(), joined_on: val('f_join') || null,
+      salary: val('f_sal') || null, bank_holder: val('f_holder').trim(), bank_name: val('f_bank').trim(), bank_account: val('f_acc').trim(), bank_ifsc: val('f_ifsc').trim(), upi_id: val('f_upi').trim() };
+    b.disabled = true; b.textContent = 'Submitting…';
+    const { error } = await sb.rpc('submit_profile', { p: data });
+    if (error) { toast(errMsg(error), true); b.disabled = false; b.textContent = editing ? 'Save changes' : 'Submit for approval'; return; }
+    toast(editing ? 'Details updated' : 'Submitted for approval');
+    await start();
+  });
+}
+function registrationPending() {
+  applyFestival();
+  const p = S.me;
+  const rows = [['Name', p.name], ['Mobile', p.phone], ['Date of birth', p.dob ? fmtLong(p.dob) : '—'], ['Job title', p.job_title], ['Joining date', p.joined_on ? fmtLong(p.joined_on) : '—'],
+    ['Monthly salary', p.salary ? inr(p.salary) : '—'], ['Bank', `${p.bank_name || ''} · ${maskAcc(p.bank_account)}`], ['IFSC', p.bank_ifsc], ['UPI', p.upi_id || '—']];
+  $app.innerHTML = `<main class="screen plain">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;padding-top:24px">
+      <img src="icons/logo-white.png" alt="" style="width:64px;height:64px">
+      <h1 class="title" style="font-size:22px">Waiting for approval</h1>
+      <p class="soft small">Thank you, ${esc(firstName(p.name))}. Your registration has been sent to the manager. You will receive an email at ${esc(p.email)} once it is approved.</p></div>
+    <div class="tablebox"><table class="table"><tbody>${rows.map(([k, x]) => `<tr><td>${k}</td><td><b>${esc(x || '—')}</b></td></tr>`).join('')}</tbody></table></div>
+    <button class="btn primary" id="chk">${ic('refresh', 18)}Check status</button>
+    <button class="btn ghost" id="edit">Edit details</button>
+    <button class="btn danger" id="lo">Sign out</button></main>`;
+  bind('#chk', 'click', start);
+  bind('#edit', 'click', () => { S.state.status = 'pending'; registrationForm(); });
+  bind('#lo', 'click', () => sb.auth.signOut());
 }
 function renderBlocked(msg) {
   $app.innerHTML = `<div class="center">${ic('shield', 40)}<h2>Access unavailable</h2><p class="muted">${esc(msg)}</p><button class="btn ghost" id="lo">Sign out</button></div>`;
@@ -465,7 +577,8 @@ async function onboarding() {
           <p class="soft small">The app needs these permissions to work correctly.</p>
           ${permRow('camera', 'cam', 'Camera', 'Used for check-in selfies and face verification.', st.camera, !mgr)}
           ${permRow('location', 'pin', 'Location', 'Used to confirm you are at the office when you check in.', st.location, !mgr)}
-          ${permRow('notify', 'bell', 'Notifications', 'Reminders, approvals, notices and holiday updates.', st.notify, false)}
+          ${permRow('notify', 'bell', 'Notifications', 'Reminders, approvals, salary and holiday updates.', st.notify, false)}
+          ${/iphone|ipad|ipod/i.test(navigator.userAgent) ? '' : '<div class="card tight"><p class="tiny soft"><b>Tip:</b> on Xiaomi, Oppo, Vivo, Realme and some Samsung phones, open Settings → Apps → MLS Attendance → Battery and choose “Unrestricted” so reminders arrive even when the app is closed.</p></div>'}
           <div style="flex:1"></div>
           <button class="btn primary" id="go" ${need ? '' : 'disabled'}>Continue</button>
           ${need ? '' : '<p class="tiny muted" style="text-align:center">Camera and location are required.</p>'}</main>`;
@@ -491,14 +604,14 @@ async function onboarding() {
     if (step === 'tutorial') {
       const items = mgr ? [
         ['Today', 'See who has checked in, with their selfie and distance from the office.'],
-        ['Approvals', 'Approve leave and time requests, face registrations, check-in reviews and resignations.'],
-        ['Reports', 'Monthly attendance for each employee, with an Excel download.'],
-        ['Notices & More', 'Post notices, manage holidays, the rule book, office settings and devices.']
+        ['Approvals', 'Approve new employee registrations, leave and time requests, face registrations, detail changes and resignations.'],
+        ['Reports & Payroll', 'Monthly attendance for each employee. In More → Payroll, mark salaries as paid to send payslips.'],
+        ['Notices & More', 'Post notices, manage the team, holidays, the Employee Handbook and office settings.']
       ] : [
         ['Check in', 'At the office, tap Check In and take a selfie. Your face and location are verified automatically.'],
         ['Check out', 'Tap Check Out when you leave. If you need to leave early, send a request first.'],
-        ['Requests', 'Apply for leave, late arrival or early departure. You will be notified when the manager responds.'],
-        ['History & summary', 'See your attendance calendar and sign your monthly summary.']
+        ['Requests', 'Apply for leave, half-day leave, emergency leave, late arrival or early departure. You will be notified when the manager responds.'],
+        ['History & salary', 'See your attendance calendar, sign your monthly summary and download your payslips from More.']
       ];
       $app.innerHTML = `<main class="screen plain">${bar()}
         <h1 class="title">How it works</h1>
@@ -512,11 +625,11 @@ async function onboarding() {
       let rules = [];
       try { rules = await loadRules(); } catch (e) { toast(errMsg(e), true); }
       $app.innerHTML = `<main class="screen plain">${bar()}
-        <h1 class="title">Rule Book</h1>
-        <p class="soft small">Please read the office rules carefully. You need to accept them to use the app.</p>
+        <h1 class="title">Employee Handbook</h1>
+        <p class="soft small">Please read the Mr Lazy Studio Employee Handbook carefully. You need to accept it to use the app.</p>
         ${rulesHtml(rules)}
         <div class="card">
-          <label class="check"><input type="checkbox" id="ack"> I have read and understood the rule book and agree to follow it.</label>
+          <label class="check"><input type="checkbox" id="ack"> I have received and read the Mr Lazy Studio Employee Handbook – 2027 Edition and agree to follow it. I understand that applicable law and my written employment terms prevail where they provide a greater entitlement.</label>
           <div class="field"><label for="nm">Type your full name to sign</label><input id="nm" autocomplete="name" placeholder="${esc(S.me.name)}"></div>
           <button class="btn primary" id="go" disabled>Accept and continue</button>
         </div></main>`;
@@ -581,43 +694,69 @@ function faceEnrol(done, header = '') {
 }
 
 /* ================= month maths ================= */
-function computeMonth(ym, att, reqs, since) {
+const LEAVE_KINDS = ['leave', 'half_day_leave', 'emergency_leave'];
+// att: all attendance rows available for this person (may include days just outside the month);
+// since/until: employment start / last working day.
+function computeMonth(ym, att, reqs, since, until) {
   const st = S.settings, today = todayStr(), nm = nowMin();
-  const r = { working: 0, present: 0, on_time: 0, late: 0, half: 0, paid: 0, unpaid: 0, absent: 0, earlyNoInfo: 0, days: {} };
+  const r = { working: 0, present: 0, on_time: 0, late: 0, half: 0, paid: 0, unpaid: 0, absent: 0, earlyNoInfo: 0, sandwich: 0, notEmployed: 0, halfLeave: 0, days: {} };
   const leave = {};
-  reqs.filter((q) => q.kind === 'leave' && q.status === 'approved').forEach((q) => {
-    let paidLeft = q.paid_days;
+  reqs.filter((q) => LEAVE_KINDS.includes(q.kind) && q.status === 'approved').forEach((q) => {
+    if (q.kind === 'half_day_leave') { leave[q.start_date] = { half: q.half, paid: Number(q.paid_days) > 0 }; return; }
+    let paidLeft = Number(q.paid_days) || 0;
     for (let s = q.start_date; s <= q.end_date; s = addDays(s, 1)) {
       if (!isWorking(s)) continue;
-      leave[s] = paidLeft > 0 ? 'paid' : 'unpaid'; if (paidLeft > 0) paidLeft--;
+      const pd = Math.min(1, paidLeft); leave[s] = { full: true, paid: pd }; paidLeft -= pd;
     }
   });
   const am = Object.fromEntries(att.map((a) => [a.day, a]));
+  const employed = (s) => (!since || s >= since) && (!until || s <= until);
+  const lo = addDays(`${ym}-01`, -1), hi = addDays(`${ym}-${pad(monthDays(ym))}`, 1);
+  // a working day the person was away for the whole day (leave or absence)
+  const awayAllDay = (s) => {
+    if (s > today || !isWorking(s) || !employed(s)) return false;
+    const a = am[s]; if (a && a.status) return false;
+    if (leave[s] && leave[s].full) return true;
+    return s < today && s >= lo && s <= hi;
+  };
   for (let d = 1; d <= monthDays(ym); d++) {
     const s = `${ym}-${pad(d)}`;
     if (s > today) { r.days[s] = 'future'; continue; }
-    if (since && s < since && !am[s]) { r.days[s] = 'off'; continue; }
-    if (!isWorking(s)) { r.days[s] = holidayOn(s) ? 'holiday' : 'off'; continue; }
+    if (!employed(s)) { if (isWorking(s)) r.notEmployed++; r.days[s] = 'off'; continue; }
+    if (!isWorking(s)) {
+      if (holidayOn(s)) { r.days[s] = 'holiday'; continue; }
+      if (awayAllDay(addDays(s, -1)) || awayAllDay(addDays(s, 1))) { r.sandwich++; r.days[s] = 'sandwich'; } else r.days[s] = 'off';
+      continue;
+    }
     r.working++;
-    const a = am[s];
+    const a = am[s], lv = leave[s];
     if (a && a.status) {
       r.present++; r[a.status === 'half_day' ? 'half' : a.status]++;
       if (a.early_leave && !a.informed) r.earlyNoInfo++;
       r.days[s] = a.status;
-    } else if (leave[s]) { r[leave[s]]++; r.days[s] = 'leave'; }
+      if (lv && lv.half) { r.halfLeave++; if (lv.paid) r.paid += 0.5; else r.unpaid += 0.5; }
+    } else if (lv && lv.full) { r.paid += lv.paid; r.unpaid += 1 - lv.paid; r.days[s] = 'leave'; }
     else if (s < today || nm > tmin(st.end_time)) { r.absent++; r.days[s] = 'absent'; }
     else r.days[s] = 'pending';
   }
   r.latePenalty = Math.floor(r.late / st.lates_per_halfday);
   r.halfTotal = r.half + r.latePenalty;
-  r.cutDays = r.absent + r.unpaid + 0.5 * r.halfTotal;
+  r.cutDays = Math.round((r.absent + r.unpaid + r.sandwich + 0.5 * r.halfTotal) * 10) / 10;
+  r.payCutDays = Math.round((r.cutDays + r.notEmployed) * 10) / 10;
   return r;
 }
-function paidLeftIn(ym, reqs) {
-  const used = reqs.filter((q) => q.kind === 'leave' && ['pending', 'approved'].includes(q.status) && monthOf(q.start_date) === ym).reduce((a, q) => a + q.paid_days, 0);
+function paidLeftIn(ym, reqs, startDay) {
+  if (inProbation(S.me, startDay || `${ym}-01`)) return 0;
+  const used = reqs.filter((q) => ['leave', 'half_day_leave'].includes(q.kind) && ['pending', 'approved'].includes(q.status) && monthOf(q.start_date) === ym).reduce((a, q) => a + Number(q.paid_days), 0);
   return Math.max(0, S.settings.paid_leaves_per_month - used);
 }
-const summaryJson = (m) => ({ working: m.working, present: m.present, on_time: m.on_time, late: m.late, half_days: m.halfTotal, paid_leave: m.paid, unpaid_leave: m.unpaid, absent: m.absent, early_not_informed: m.earlyNoInfo, deduction_days: m.cutDays });
+const summaryJson = (m) => ({ working: m.working, present: m.present, on_time: m.on_time, late: m.late, half_days: m.halfTotal, paid_leave: m.paid, unpaid_leave: m.unpaid, absent: m.absent, sandwich_days: m.sandwich, not_employed_days: m.notEmployed, early_not_informed: m.earlyNoInfo, deduction_days: m.cutDays, salary_deduction_days: m.payCutDays });
+function salaryCalc(salary, payCutDays) {
+  const div = S.settings.salary_divisor || 26, s = Number(salary) || 0;
+  const perDay = Math.round((s / div) * 100) / 100;
+  const deduction = Math.min(s, Math.round(perDay * payCutDays));
+  return { perDay, deduction, net: Math.max(0, Math.round(s - deduction)) };
+}
 
 /* ================= shared: notices ================= */
 function unreadCount() {
@@ -684,14 +823,17 @@ function editNotice(n) {
 
 /* ================= shared pieces ================= */
 const STATUS = { on_time: ['On time', 'green'], late: ['Late', 'orange'], half_day: ['Half day', 'orange'] };
-const KIND = { leave: 'Leave', late_arrival: 'Late arrival', early_leave: 'Early departure' };
+const KIND = { leave: 'Leave', half_day_leave: 'Half-day leave', emergency_leave: 'Emergency leave', late_arrival: 'Late arrival', early_leave: 'Early departure' };
+const KIND_CHIP = { leave: 'Leave', half_day_leave: 'Half day', emergency_leave: 'Emergency', late_arrival: 'Late arrival', early_leave: 'Early departure' };
+const halfLabel = (h) => (h === 'first' ? `First half (${fmtT(S.settings.start_time)} – ${fmtT(S.settings.half_split)})` : `Second half (${fmtT(S.settings.half_split)} – ${fmtT(S.settings.end_time)})`);
 const RSTAT = { pending: ['Pending', 'orange'], approved: ['Approved', 'green'], rejected: ['Declined', 'red'], cancelled: ['Cancelled', ''] };
 function reqLine(q) {
-  if (q.kind === 'leave') {
+  if (q.kind === 'half_day_leave') return `${fmtDate(q.start_date)} · ${halfLabel(q.half)} · ${Number(q.paid_days) ? 'paid' : 'unpaid'}`;
+  if (q.kind === 'leave' || q.kind === 'emergency_leave') {
+    const days = Number(q.days), paid = Number(q.paid_days), unpaid = Math.round((days - paid) * 10) / 10;
     const dates = q.start_date === q.end_date ? fmtDate(q.start_date) : `${fmtDate(q.start_date)} – ${fmtDate(q.end_date)}`;
-    const unpaid = q.days - q.paid_days;
-    const pay = q.paid_days && unpaid ? `${q.paid_days} paid, ${unpaid} unpaid` : q.paid_days ? `${q.paid_days} paid` : `${q.days} unpaid`;
-    return `${dates} · ${q.days} day${q.days > 1 ? 's' : ''} · ${pay}`;
+    const pay = paid && unpaid ? `${fmtN(paid)} paid, ${fmtN(unpaid)} unpaid` : paid ? `${fmtN(paid)} paid` : `${fmtN(days)} unpaid`;
+    return `${dates} · ${fmtN(days)} day${days > 1 ? 's' : ''} · ${pay}`;
   }
   return `${fmtDate(q.start_date)} · ${q.kind === 'late_arrival' ? 'arriving by' : 'leaving at'} ${fmtT(q.at_time)}`;
 }
@@ -701,11 +843,11 @@ function calendarHtml(ym, days) {
   for (let i = 1; i < first; i++) cells += '<div></div>';
   for (let d = 1; d <= monthDays(ym); d++) {
     const s = `${ym}-${pad(d)}`, k = days[s] || '';
-    const cls = { holiday: 'leave off', off: 'off', future: '', pending: '' }[k] ?? k;
+    const cls = { holiday: 'leave off', off: 'off', future: '', pending: '', sandwich: 'off sandwich' }[k] ?? k;
     cells += `<div class="d ${cls} ${s === today ? 'today' : ''}">${d}</div>`;
   }
   return `<div class="cal">${cells}</div>
-  <div class="legend"><span><i style="background:var(--green)"></i>On time</span><span><i style="background:var(--orange)"></i>Late</span><span><i style="border:1px dashed var(--orange)"></i>Half day</span><span><i style="background:var(--blue)"></i>Leave</span><span><i style="background:var(--red)"></i>Absent</span></div>`;
+  <div class="legend"><span><i style="background:var(--green)"></i>On time</span><span><i style="background:var(--orange)"></i>Late</span><span><i style="border:1px dashed var(--orange)"></i>Half day</span><span><i style="background:var(--blue)"></i>Leave</span><span><i style="background:var(--red)"></i>Absent</span><span><i style="border:1px dashed var(--red)"></i>Sunday counted</span></div>`;
 }
 function monthNav(maxYm = monthOf(todayStr())) {
   return `<div class="between card tight" style="padding:6px;flex-direction:row">
@@ -733,7 +875,7 @@ function passwordPage() {
   });
 }
 async function rulebookPage() {
-  mountPage(`${pageHead('Rule Book')}<div class="center"><div class="spinner"></div></div>`);
+  mountPage(`${pageHead('Employee Handbook')}<div class="center"><div class="spinner"></div></div>`);
   let rules = [], acc = null;
   try {
     rules = await loadRules();
@@ -741,7 +883,7 @@ async function rulebookPage() {
     acc = data && data[0];
   } catch (e) { toast(errMsg(e), true); }
   if (!S.page) return;
-  mountPage(`${pageHead('Rule Book')}
+  mountPage(`${pageHead('Employee Handbook')}
     ${acc ? `<p class="small muted">Accepted by ${esc(acc.typed_name)} on ${fmtStamp(acc.accepted_at)} (version ${acc.version}).</p>` : ''}
     ${rulesHtml(rules)}`);
 }
@@ -761,19 +903,25 @@ function menu(items) {
 async function loadEmployee() {
   const uid = S.me.id;
   const from = `${shiftMonth(monthOf(todayStr()), -2)}-01`;
-  const [a, q, n, r, rs, so, ss] = await Promise.all([
-    sb.from('attendance').select('*').eq('user_id', uid).gte('day', from).order('day', { ascending: false }),
+  const [a, q, n, r, rs, so, ss, ps, pc, me] = await Promise.all([
+    sb.from('attendance').select('*').eq('user_id', uid).gte('day', addDays(from, -1)).order('day', { ascending: false }),
     sb.from('requests').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(80),
     sb.from('notices').select('*').order('created_at', { ascending: false }).limit(50),
     sb.from('notice_reads').select('*').eq('user_id', uid),
     sb.from('resignations').select('*').eq('user_id', uid).order('submitted_at', { ascending: false }),
     sb.from('month_signoffs').select('*').eq('user_id', uid),
-    sb.rpc('session_state', { p_device: deviceId() })
+    sb.rpc('session_state', { p_device: deviceId() }),
+    sb.from('payslips').select('*').eq('user_id', uid).order('month', { ascending: false }),
+    sb.from('profile_changes').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(5),
+    sb.from('profiles').select('*').eq('id', uid).single()
   ]);
   for (const x of [a, q, n, r, rs, so]) if (x.error) throw x.error;
   S.data.att = a.data; S.data.reqs = q.data; S.data.notices = n.data; S.data.reads = r.data;
   S.data.resign = rs.data; S.data.signoffs = so.data;
+  S.data.payslips = ps.data || []; S.data.changes = pc.data || [];
+  if (me.data) S.me = me.data;
   if (ss.data) S.state = ss.data;
+  if (S.state && !S.state.allowed) { start(); throw new Error('BLOCKED'); }
   if (S.state.device === 'mismatch') { renderBlocked('This account is registered on another device. Ask your manager to reset your device, then sign in again.'); throw new Error('BLOCKED'); }
   if (S.onboarding) throw new Error('ONBOARD');
   if (!S.state.rules_accepted || ['none', 'rejected'].includes(S.state.face_status)) { S.page = null; onboarding(); throw new Error('ONBOARD'); }
@@ -796,10 +944,12 @@ function empHome() {
   const hol = holidayOn(today), tomorrowHol = holidayOn(addDays(today, 1));
   const leaveToday = S.data.reqs.find((q) => q.kind === 'leave' && q.status === 'approved' && q.start_date <= today && q.end_date >= today);
   const ym = monthOf(today);
-  const m = computeMonth(ym, S.data.att.filter((a) => monthOf(a.day) === ym), S.data.reqs, joinDay(S.me));
-  const paidLeft = paidLeftIn(ym, S.data.reqs);
+  const m = computeMonth(ym, S.data.att, S.data.reqs, joinDay(S.me), lastDayOf(S.me.id));
+  const paidLeft = paidLeftIn(ym, S.data.reqs, today);
   const faceOk = S.state.face_status === 'approved';
   const resign = (S.data.resign || []).find((r) => r.status === 'accepted');
+  const ended = resign && resign.final_last_day < today;
+  const halfToday = S.data.reqs.find((q) => q.kind === 'half_day_leave' && q.status === 'approved' && q.start_date === today);
 
   let pill = '<span class="pill">Not checked in</span>', btn = '', note = '';
   if (hol) {
@@ -807,9 +957,12 @@ function empHome() {
     pill = `<span class="pill blue">${esc(hol.name)}</span>`;
   } else if (!st.working_days.includes(isoDow(today))) {
     btn = `<button class="bigbtn" disabled><strong>Day off</strong></button>`;
+  } else if (ended) {
+    btn = `<button class="bigbtn" disabled><strong>Employment ended</strong><small>Last day ${fmtDate(resign.final_last_day)}</small></button>`;
   } else if (!att || !att.check_in_at) {
     btn = `<button class="bigbtn" id="cin" ${faceOk ? '' : 'disabled'}>${ic('cam', 34)}<strong>Check in</strong></button>`;
     if (leaveToday) note = `<p class="small c-blue" style="text-align:center">You are on approved leave today.</p>`;
+    else if (halfToday) note = `<p class="small c-blue" style="text-align:center">Half-day leave today: ${esc(halfLabel(halfToday.half))}.</p>`;
   } else if (!att.check_out_at) {
     const [l, c] = STATUS[att.status] || ['In', ''];
     pill = `<span class="pill ${c}">${l} · ${fmtTime(att.check_in_at)}</span>`;
@@ -821,7 +974,9 @@ function empHome() {
     btn = `<button class="bigbtn" disabled>${ic('check', 34)}<strong>Done</strong><small>${fmtTime(att.check_in_at)} – ${fmtTime(att.check_out_at)}</small></button>`;
   }
 
-  const banners = [];
+  const banners = [festBanner()];
+  const lastPay = (S.data.payslips || [])[0];
+  if (lastPay && daysBetween(lastPay.paid_on, today) <= 7) banners.push(`<button class="item unread" data-go-pay>${ic('wallet')}<span class="grow"><span class="name">Salary credited · ${inr(lastPay.net)}</span><span class="tiny muted">${monthLabel(lastPay.month.slice(0, 7))} · paid on ${fmtDate(lastPay.paid_on)} · tap for payslip</span></span>${ic('right', 18)}</button>`);
   if (isBirthday(S.me.dob, today)) banners.push(`<div class="card warn"><div class="row">${ic('gift')}<p><b>Happy Birthday, ${esc(firstName(S.me.name))}!</b><br><span class="small soft">Wishing you a wonderful year ahead. — Team Mr Lazy Studio</span></p></div></div>`);
   if (hol) banners.push(`<div class="card warn"><p class="eyebrow c-accent">${esc(hol.name)}</p><p>${esc(hol.wish || `Warm wishes on ${hol.name}.`)}</p></div>`);
   else if (tomorrowHol) banners.push(`<div class="card warn"><p class="eyebrow c-accent">Holiday tomorrow</p><p>${esc(tomorrowHol.message || `The office will be closed tomorrow for ${tomorrowHol.name}.`)}</p></div>`);
@@ -830,7 +985,8 @@ function empHome() {
   if (unread) banners.push(`<button class="item unread" data-tab="notices">${ic('bell')}<span class="grow"><span class="name">${unread} new notice${unread > 1 ? 's' : ''}</span></span>${ic('right', 18)}</button>`);
   const toSign = lastMonthToSign();
   if (toSign) banners.push(`<button class="item unread" id="sign">${ic('sign')}<span class="grow"><span class="name">${monthLabel(toSign)} summary is ready</span><span class="tiny muted">Review and sign</span></span>${ic('right', 18)}</button>`);
-  if (resign) banners.push(`<div class="card tight"><p class="small soft">Your last working day is ${fmtLong(resign.final_last_day)}.</p></div>`);
+  if (resign && resign.letter_issued_at) banners.push(`<button class="item" data-go-resign>${ic('doc')}<span class="grow"><span class="name">Experience letter issued</span><span class="tiny muted">Tap to download</span></span>${ic('right', 18)}</button>`);
+  else if (resign) banners.push(`<div class="card tight"><p class="small soft">Your last working day is ${fmtLong(resign.final_last_day)}.</p></div>`);
 
   mount(`<main class="screen">
     <div class="between">
@@ -849,8 +1005,10 @@ function empHome() {
     <div class="grid3">
       <div class="stat"><b>${m.present}</b><span>Present</span></div>
       <div class="stat"><b class="c-orange">${m.late}</b><span>Late</span></div>
-      <div class="stat"><b class="c-blue">${paidLeft}</b><span>Paid leave left</span></div>
+      <div class="stat"><b class="c-blue">${inProbation(S.me) ? '—' : fmtN(paidLeft)}</b><span>${inProbation(S.me) ? 'Probation' : 'Paid leave left'}</span></div>
     </div>
+    ${inProbation(S.me) ? `<p class="tiny muted">On probation until ${fmtLong(S.me.probation_until)}. Paid leave starts after probation.</p>` : ''}
+    ${m.sandwich ? `<p class="small c-orange">${m.sandwich} Sunday${m.sandwich > 1 ? 's' : ''} counted under the sandwich rule this month.</p>` : ''}
     ${m.halfTotal ? `<p class="small c-orange">${m.halfTotal} half day${m.halfTotal > 1 ? 's' : ''} this month${m.latePenalty ? ` (${m.latePenalty} from late arrivals)` : ''}.</p>` : ''}
   </main>${empTabs()}`);
 
@@ -861,6 +1019,8 @@ function empHome() {
   bind('#cin', 'click', openCheckIn);
   bind('#cout', 'click', doCheckOut);
   bind('#sign', 'click', () => openPage(() => summaryPage(toSign)));
+  bind('[data-go-pay]', 'click', () => openPage(salaryPage));
+  bind('[data-go-resign]', 'click', () => openPage(resignPage));
 }
 
 function openCheckIn() {
@@ -941,29 +1101,45 @@ function doCheckOut() {
 
 function leavePreview() {
   const r = S.req, st = S.settings, today = todayStr();
-  if (r.kind !== 'leave' || !r.start) return '';
-  const end = r.end && r.end >= r.start ? r.end : r.start;
-  const days = workingDaysIn(r.start, end);
+  if (!LEAVE_KINDS.includes(r.kind) || !r.start) return '';
+  if (r.kind === 'emergency_leave') {
+    const end = r.end && r.end >= r.start ? r.end : r.start, days = workingDaysIn(r.start, end);
+    if (!days) return '<p class="small c-red">There are no working days in the selected dates.</p>';
+    return `<div class="card tight"><p class="small"><b>${days}</b> working day${days > 1 ? 's' : ''} · <b class="c-orange">unpaid</b><br>Emergency leave is always unpaid. Please also inform your manager directly.</p></div>`;
+  }
+  const half = r.kind === 'half_day_leave';
+  const end = half ? r.start : (r.end && r.end >= r.start ? r.end : r.start);
+  const days = half ? (isWorking(r.start) ? 0.5 : 0) : workingDaysIn(r.start, end);
   if (!days) return '<p class="small c-red">There are no working days in the selected dates.</p>';
   const notice = daysBetween(today, r.start);
-  const left = paidLeftIn(monthOf(r.start), S.data.reqs);
-  const paid = notice >= st.paid_notice_days ? Math.min(days, left) : 0;
-  const lines = [`<b>${days}</b> working day${days > 1 ? 's' : ''} · <b class="c-blue">${paid} paid</b>${days - paid ? ` · <b class="c-orange">${days - paid} unpaid</b>` : ''}`];
-  if (notice < st.paid_notice_days) lines.push(`Paid leave requires ${st.paid_notice_days} days’ notice.`);
+  const prob = inProbation(S.me, r.start);
+  const left = paidLeftIn(monthOf(r.start), S.data.reqs, r.start);
+  const paid = notice >= st.paid_notice_days && !prob ? Math.min(days, left) : 0;
+  const unpaid = Math.round((days - paid) * 10) / 10;
+  const lines = [`<b>${half ? 'Half day' : `${days} working day${days > 1 ? 's' : ''}`}</b> · <b class="c-blue">${fmtN(paid)} paid</b>${unpaid ? ` · <b class="c-orange">${fmtN(unpaid)} unpaid</b>` : ''}`];
+  if (prob) lines.push(`Paid leave is not available during probation (until ${fmtLong(S.me.probation_until)}).`);
+  else if (notice < st.paid_notice_days) lines.push(`Paid leave requires ${st.paid_notice_days} days’ notice.`);
   else if (left === 0) lines.push('This month’s paid leave has already been used.');
-  if (days > st.long_leave_days && workingDaysBetween(today, r.start) < st.long_leave_notice_wd)
+  if (!half && days > st.long_leave_days && workingDaysBetween(today, r.start) < st.long_leave_notice_wd)
     lines.push(`<span class="c-orange">Leave longer than ${st.long_leave_days} days requires ${st.long_leave_notice_wd} working days’ notice. This request will be marked as short notice.</span>`);
+  const sw = [addDays(r.start, -1), addDays(end, 1)].filter((d) => S.settings.working_days.indexOf(isoDow(d)) < 0 && !holidayOn(d));
+  if (!half && sw.length) lines.push(`<span class="c-orange">Sandwich rule: ${sw.map((d) => fmtDate(d)).join(' and ')} will also be counted as unpaid.</span>`);
   return `<div class="card tight"><p class="small">${lines.join('<br>')}</p></div>`;
 }
 function empRequests() {
   const r = S.req, today = todayStr();
-  if (!r.start) r.start = r.kind === 'leave' ? addDays(today, S.settings.paid_notice_days) : today;
+  if (!r.start) r.start = ['leave', 'half_day_leave'].includes(r.kind) ? addDays(today, S.settings.paid_notice_days) : today;
+  const range = r.kind === 'leave' || r.kind === 'emergency_leave';
   mount(`<main class="screen">
     <h1 class="title">New request</h1>
-    <div class="chips" role="group" aria-label="Request type">${Object.entries(KIND).map(([k, l]) => `<button class="chip ${r.kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`).join('')}</div>
-    ${r.kind === 'leave'
+    <div class="chips" role="group" aria-label="Request type">${Object.entries(KIND_CHIP).map(([k, l]) => `<button class="chip ${r.kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`).join('')}</div>
+    ${range
       ? `<div class="grid2"><div class="field"><label for="rs">From</label><input type="date" id="rs" min="${today}" value="${esc(r.start)}"></div>
          <div class="field"><label for="re">To</label><input type="date" id="re" min="${esc(r.start || today)}" value="${esc(r.end || r.start)}"></div></div>
+         <div id="prev">${leavePreview()}</div>`
+      : r.kind === 'half_day_leave'
+      ? `<div class="field"><label for="rs">Date</label><input type="date" id="rs" min="${today}" value="${esc(r.start)}"></div>
+         <div class="chips" role="group" aria-label="Which half">${['first', 'second'].map((h) => `<button class="chip ${r.half === h ? 'on' : ''}" data-half="${h}">${halfLabel(h)}</button>`).join('')}</div>
          <div id="prev">${leavePreview()}</div>`
       : `<div class="grid2"><div class="field"><label for="rs">Date</label><input type="date" id="rs" min="${today}" value="${esc(r.start)}"></div>
          <div class="field"><label for="rt">${r.kind === 'late_arrival' ? 'Arriving by' : 'Leaving at'}</label><input type="time" id="rt" value="${esc(r.time)}"></div></div>`}
@@ -977,7 +1153,8 @@ function empRequests() {
         <div class="col" style="align-items:flex-end"><span class="pill ${c}">${l}</span>${q.status === 'pending' ? `<button class="btn ghost small" data-cancel="${q.id}">Cancel</button>` : ''}</div></div>`;
     }).join('') : '<p class="small muted">No requests yet.</p>'}</div>
   </main>${empTabs()}`);
-  bind('[data-kind]', 'click', (e) => { S.req = { kind: e.currentTarget.dataset.kind, start: '', end: '', time: '', reason: val('rr') }; empRequests(); });
+  bind('[data-kind]', 'click', (e) => { S.req = { kind: e.currentTarget.dataset.kind, start: '', end: '', time: '', reason: val('rr'), half: '' }; empRequests(); });
+  bind('[data-half]', 'click', (e) => { r.half = e.currentTarget.dataset.half; r.reason = val('rr'); r.start = val('rs'); empRequests(); });
   const sync = () => {
     r.start = val('rs'); r.reason = val('rr');
     const re = document.getElementById('re'); if (re) { if (re.value < r.start) re.value = r.start; re.min = r.start; r.end = re.value; }
@@ -986,12 +1163,16 @@ function empRequests() {
   };
   bind('#rs,#re,#rt', 'change', sync); bind('#rr', 'input', sync);
   bind('#rsub', 'click', async (e) => {
-    sync(); const b = e.currentTarget; b.disabled = true;
+    sync(); const b = e.currentTarget;
+    if (r.kind === 'half_day_leave' && !r.half) return toast(ERR.HALF_REQUIRED, true);
+    b.disabled = true;
     try {
-      const { data, error } = await sb.rpc('submit_request', { p_kind: r.kind, p_start: r.start || null, p_end: r.kind === 'leave' ? (r.end || r.start) : null, p_time: r.kind === 'leave' ? null : (r.time || null), p_reason: r.reason });
+      const { data, error } = await sb.rpc('submit_request', { p_kind: r.kind, p_start: r.start || null, p_end: range ? (r.end || r.start) : null,
+        p_time: ['late_arrival', 'early_leave'].includes(r.kind) ? (r.time || null) : null, p_reason: r.reason, p_half: r.kind === 'half_day_leave' ? r.half : null });
       if (error) throw error;
-      toast(data.kind === 'leave' ? `Request submitted — ${data.paid_days} paid, ${data.days - data.paid_days} unpaid` : 'Request submitted');
-      S.req = { kind: r.kind, start: '', end: '', time: '', reason: '' };
+      const paid = Number(data.paid_days), unpaid = Math.round((Number(data.days) - paid) * 10) / 10;
+      toast(LEAVE_KINDS.includes(data.kind) ? `Request submitted — ${fmtN(paid)} paid, ${fmtN(unpaid)} unpaid` : 'Request submitted');
+      S.req = { kind: r.kind, start: '', end: '', time: '', reason: '', half: '' };
       await refresh();
     } catch (err) { toast(errMsg(err), true); b.disabled = false; }
   });
@@ -1002,14 +1183,16 @@ function empRequests() {
   });
 }
 
+async function myMonthAtt(ym) {
+  if (ym >= shiftMonth(monthOf(todayStr()), -1)) return S.data.att;
+  const { data } = await sb.from('attendance').select('*').eq('user_id', S.me.id).gte('day', addDays(`${ym}-01`, -1)).lte('day', addDays(`${ym}-${pad(monthDays(ym))}`, 1));
+  return data || [];
+}
 async function empHistory() {
   const ym = S.ym;
-  let att = S.data.att.filter((a) => monthOf(a.day) === ym);
-  if (ym < shiftMonth(monthOf(todayStr()), -2)) {
-    const { data } = await sb.from('attendance').select('*').eq('user_id', S.me.id).gte('day', `${ym}-01`).lte('day', `${ym}-${monthDays(ym)}`);
-    att = data || [];
-  }
-  const m = computeMonth(ym, att, S.data.reqs, joinDay(S.me));
+  const all = await myMonthAtt(ym);
+  const att = all.filter((a) => monthOf(a.day) === ym);
+  const m = computeMonth(ym, all, S.data.reqs, joinDay(S.me), lastDayOf(S.me.id));
   mount(`<main class="screen">
     <h1 class="title">History</h1>
     ${monthNav()}
@@ -1033,32 +1216,30 @@ function empMore() {
   mount(`<main class="screen">
     <h1 class="title">More</h1>
     <div class="card tight"><div class="row">${ic('user')}<div class="col" style="gap:2px"><p style="font-weight:700">${esc(S.me.name)}</p><p class="tiny muted">${esc(S.me.email)}</p></div></div></div>
-    ${menu([['rules', 'book', 'Rule Book'], ['summary', 'sign', 'Monthly Summary', lastMonthToSign() ? 'To sign' : ''], ['password', 'lock', 'Change Password']])}
+    ${menu([['profile', 'idcard', 'My Profile', (S.data.changes || []).some((c) => c.status === 'pending') ? 'Change pending' : ''], ['salary', 'wallet', 'Salary & Payslips'],
+      ['summary', 'sign', 'Monthly Summary', lastMonthToSign() ? 'To sign' : ''], ['rules', 'book', 'Employee Handbook']])}
+    ${notifyCard()}
     ${themeCard()}
     ${installCard()}
     <p class="eyebrow">Employment</p>
-    ${menu([['resign', 'brief', 'Resignation', r ? (r.status === 'pending' ? 'Pending' : 'Accepted') : '']])}
+    ${menu([['resign', 'brief', 'Resignation', r ? (r.status === 'pending' ? 'Pending' : r.letter_issued_at ? 'Letter issued' : 'Accepted') : '']])}
     <button class="btn danger" id="lo">Sign out</button>
     <p class="tiny muted" style="text-align:center">MLS Attendance ${esc(C.APP_VERSION || '')}</p>
   </main>${empTabs()}`);
-  bindTheme(empMore);
+  bindTheme(empMore); bindNotify(empMore);
   bind('#lo', 'click', () => sb.auth.signOut());
   bind('[data-go]', 'click', (e) => {
     const go = e.currentTarget.dataset.go;
     if (go === 'rules') openPage(rulebookPage);
     if (go === 'summary') openPage(() => summaryListPage());
-    if (go === 'password') openPage(passwordPage);
+    if (go === 'profile') openPage(profilePage);
+    if (go === 'salary') openPage(salaryPage);
     if (go === 'resign') openPage(resignPage);
   });
 }
 
 async function summaryData(ym) {
-  let att = S.data.att.filter((a) => monthOf(a.day) === ym);
-  if (ym < shiftMonth(monthOf(todayStr()), -2)) {
-    const { data } = await sb.from('attendance').select('*').eq('user_id', S.me.id).gte('day', `${ym}-01`).lte('day', `${ym}-${monthDays(ym)}`);
-    att = data || [];
-  }
-  return computeMonth(ym, att, S.data.reqs, joinDay(S.me));
+  return computeMonth(ym, await myMonthAtt(ym), S.data.reqs, joinDay(S.me), lastDayOf(S.me.id));
 }
 function summaryListPage() {
   const cur = monthOf(todayStr());
@@ -1107,7 +1288,11 @@ function resignPage() {
         ${r.manager_note ? `<p class="small">Manager’s note: ${esc(r.manager_note)}</p>` : ''}
         <p class="small soft">Reason: ${esc(r.reason)}</p>
       </div>
+      ${r.status === 'accepted' ? (r.letter_issued_at
+        ? `<div class="card good"><p class="eyebrow">Experience letter</p><p class="small">Issued on ${fmtStamp(r.letter_issued_at)} · Ref. ${esc(r.letter_no)}</p><button class="btn primary" id="dlx">${ic('down', 18)}Download experience letter</button></div>`
+        : `<div class="card tight"><p class="eyebrow">Before your last day</p><p class="small soft">• Hand over all project files and work status<br>• Return or hand over all passwords and access<br>• Return all studio equipment<br>Your experience letter will be issued here after your last working day, once the manager confirms the handover.</p></div>`) : ''}
       ${r.status === 'pending' ? '<button class="btn ghost" id="wd">Withdraw resignation</button>' : ''}`);
+    bind('#dlx', 'click', (e) => withBusy(e.currentTarget, () => experienceLetterPdf(S.me, r)));
     bind('#wd', 'click', async () => {
       const m = openModal(`<h2 class="h2">Withdraw resignation?</h2><p class="soft small">Your resignation will be cancelled and the manager will be notified.</p>
         <div class="grid2"><button class="btn ghost" id="mx">Keep it</button><button class="btn primary" id="ok">Withdraw</button></div>`);
@@ -1122,11 +1307,12 @@ function resignPage() {
   }
   mountPage(`${pageHead('Resignation')}
     <p class="soft small">Use this only if you have decided to leave Mr Lazy Studio. Your resignation is sent to the manager, who will confirm your last working day.</p>
+    <div class="card tight"><p class="small soft">The notice period is ${S.settings.notice_days || 30} days, so your proposed last working day must be at least ${S.settings.notice_days || 30} days from today.</p></div>
     <button class="btn danger" id="startr">Start resignation</button>`);
   bind('#startr', 'click', () => {
-    const tomorrow = addDays(todayStr(), 1);
+    const minDay = addDays(todayStr(), S.settings.notice_days || 30);
     mountPage(`${pageHead('Submit resignation')}
-      <div class="field"><label for="ld">Proposed last working day</label><input type="date" id="ld" min="${tomorrow}" value="${addDays(todayStr(), 30)}"></div>
+      <div class="field"><label for="ld">Proposed last working day (at least ${S.settings.notice_days || 30} days from today)</label><input type="date" id="ld" min="${minDay}" value="${minDay}"></div>
       <div class="field"><label for="rr">Reason for leaving</label><textarea id="rr" rows="4" placeholder="At least 20 characters"></textarea></div>
       <label class="check"><input type="checkbox" id="ack"> I understand that this is a formal resignation from Mr Lazy Studio.</label>
       <div class="field"><label for="cf">Type RESIGN to confirm</label><input id="cf" autocapitalize="characters" autocomplete="off"></div>
@@ -1143,12 +1329,332 @@ function resignPage() {
   });
 }
 
+/* ================= employee: profile & salary ================= */
+async function withBusy(btn, fn) {
+  const t = btn.innerHTML; btn.disabled = true; btn.textContent = 'Please wait…';
+  try { await fn(); } catch (e) { toast(errMsg(e), true); } finally { btn.disabled = false; btn.innerHTML = t; }
+}
+function detailRows(p, showAcc) {
+  return [['Email', p.email], ['Mobile', p.phone], ['Date of birth', p.dob ? fmtLong(p.dob) : '—'], ['Job title', p.job_title], ['Joining date', p.joined_on ? fmtLong(p.joined_on) : '—'],
+    ['Monthly salary', p.salary ? inr(p.salary) : '—'],
+    ['Probation', p.probation_until ? (todayStr() <= p.probation_until ? `Until ${fmtLong(p.probation_until)}` : `Completed on ${fmtLong(p.probation_until)}`) : 'Not applicable'],
+    ['Account holder', p.bank_holder], ['Bank', p.bank_name], ['Account number', showAcc ? p.bank_account : maskAcc(p.bank_account)], ['IFSC', p.bank_ifsc], ['UPI ID', p.upi_id || '—']];
+}
+const rowsTable = (rows) => `<div class="tablebox"><table class="table"><tbody>${rows.map(([k, x]) => `<tr><td>${k}</td><td><b>${esc(x == null || x === '' ? '—' : x)}</b></td></tr>`).join('')}</tbody></table></div>`;
+function profilePage() {
+  const p = S.me, pend = (S.data.changes || []).find((c) => c.status === 'pending');
+  const last = (S.data.changes || []).find((c) => c.status !== 'pending');
+  mountPage(`${pageHead('My Profile')}
+    ${rowsTable(detailRows(p, false))}
+    ${pend ? `<div class="card warn"><p class="small"><b>Change request awaiting approval</b><br>${Object.entries(pend.changes).map(([k, x]) => `${esc(FIELD_LABEL[k] || k)}: ${esc(k === 'bank_account' ? maskAcc(x) : x || '—')}`).join('<br>')}</p></div>` : ''}
+    ${!pend && last && daysBetween(last.decided_at.slice(0, 10), todayStr()) <= 14 ? `<div class="card ${last.status === 'approved' ? 'good' : 'bad'}"><p class="small">Your last change request was ${last.status === 'approved' ? 'approved' : 'not approved'}${last.note ? `: ${esc(last.note)}` : '.'}</p></div>` : ''}
+    <button class="btn ghost" id="chg" ${pend ? 'disabled' : ''}>Request a change to contact or bank details</button>
+    <p class="tiny muted">Name, job title, joining date and salary are set by the manager. Contact the manager if they need to change.</p>`);
+  bind('#chg', 'click', () => {
+    const m = openModal(`<h2 class="h2">Request a change</h2>
+      <div class="field"><label for="c_phone">Mobile number</label><input id="c_phone" type="tel" inputmode="numeric" maxlength="10" value="${esc(p.phone || '')}"></div>
+      <div class="field"><label for="c_holder">Account holder name</label><input id="c_holder" value="${esc(p.bank_holder || '')}"></div>
+      <div class="field"><label for="c_bank">Bank name</label><input id="c_bank" value="${esc(p.bank_name || '')}"></div>
+      <div class="field"><label for="c_acc">Account number</label><input id="c_acc" inputmode="numeric" value="${esc(p.bank_account || '')}"></div>
+      <div class="field"><label for="c_ifsc">IFSC code</label><input id="c_ifsc" autocapitalize="characters" maxlength="11" value="${esc(p.bank_ifsc || '')}"></div>
+      <div class="field"><label for="c_upi">UPI ID (optional)</label><input id="c_upi" autocapitalize="none" value="${esc(p.upi_id || '')}"></div>
+      <p class="tiny muted">Changes take effect after the manager approves them.</p>
+      <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn primary" id="cs">Send request</button></div>`);
+    bind('#mx', 'click', closeModal, m);
+    bind('#cs', 'click', async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      const { error } = await sb.rpc('request_profile_change', { p: { phone: val('c_phone'), bank_holder: val('c_holder'), bank_name: val('c_bank'), bank_account: val('c_acc'), bank_ifsc: val('c_ifsc'), upi_id: val('c_upi') } });
+      if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+      closeModal(); toast('Change request sent'); await refresh(); openPage(profilePage);
+    }, m);
+  });
+}
+const FIELD_LABEL = { phone: 'Mobile', upi_id: 'UPI ID', bank_holder: 'Account holder', bank_name: 'Bank', bank_account: 'Account number', bank_ifsc: 'IFSC' };
+function salaryPage() {
+  const list = S.data.payslips || [];
+  mountPage(`${pageHead('Salary & Payslips')}
+    <div class="card tight"><p class="small soft">Salary for each month is paid by the ${S.settings.salary_day || 10}th of the following month. Per-day salary = monthly salary ÷ ${S.settings.salary_divisor || 26}.</p></div>
+    <div class="list">${list.map((x) => `<div class="item"><div class="grow"><p class="name">${monthLabel(x.month.slice(0, 7))}</p>
+      <p class="tiny muted">${inr(x.net)} · paid on ${fmtDate(x.paid_on)} · ${esc(x.pay_mode)}${Number(x.deduction) ? ` · deduction ${inr(x.deduction)}` : ''}</p></div>
+      <button class="btn ghost small" data-slip="${x.id}">${ic('down', 16)}PDF</button></div>`).join('') || '<div class="card tight"><p class="small muted">No payslips yet. Your payslip appears here as soon as your salary is marked as paid.</p></div>'}</div>`);
+  bind('[data-slip]', 'click', (e) => { const x = list.find((y) => y.id === +e.currentTarget.dataset.slip); withBusy(e.currentTarget, () => payslipPdf([x], S.me)); });
+}
+
+/* ================= notifications card ================= */
+function notifyCard() {
+  const sup = 'Notification' in window, perm = sup ? Notification.permission : 'unsupported';
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  return `<div class="card"><p class="eyebrow">Notifications</p>
+    <p class="small">${perm === 'granted' ? '<span class="c-green">On for this device.</span>' : perm === 'denied' ? '<span class="c-red">Blocked.</span> Allow notifications for this app in your phone settings.' : sup ? 'Not enabled yet.' : ios ? 'On iPhone, add the app to your Home Screen first, then open it from there.' : 'Not supported on this browser.'}</p>
+    ${!ios ? '<p class="tiny muted">On Xiaomi, Oppo, Vivo, Realme and some Samsung phones, open Settings → Apps → MLS Attendance → Battery and choose “Unrestricted” (or “No restrictions”) so reminders arrive on time.</p>' : ''}
+    <div class="grid2">${perm === 'granted' ? '<span></span>' : `<button class="btn ghost small" id="n_on" ${sup && perm !== 'denied' ? '' : 'disabled'}>Turn on</button>`}<button class="btn ghost small" id="n_test" ${perm === 'granted' ? '' : 'disabled'}>Send test</button></div></div>`;
+}
+function bindNotify(rerender) {
+  bind('#n_on', 'click', async () => {
+    const r = await Notification.requestPermission();
+    if (r === 'granted') { await syncPush(); toast('Notifications turned on'); } else toast('Notifications were not allowed.', true);
+    rerender();
+  });
+  bind('#n_test', 'click', async (e) => {
+    e.currentTarget.disabled = true;
+    const ok = await syncPush();
+    if (!ok) { toast('This device could not be registered for notifications. Check your internet connection and try again.', true); e.currentTarget.disabled = false; return; }
+    const { error } = await sb.rpc('send_test_notification', { p_email: false });
+    if (error) { toast(errMsg(error), true); e.currentTarget.disabled = false; return; }
+    toast('Test sent. It should arrive within a minute — you can close the app to check.');
+  });
+}
+
+/* ================= PDFs (payslip, experience letter) ================= */
+/* Tiny built-in PDF writer (A4, mm units, Helvetica, JPEG images) — no external library needed. */
+const HELV = {
+  n: [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584],
+  b: [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584]
+};
+const WIN = { '·': [0xB7, 278], '–': [0x96, 556], '—': [0x97, 1000], '’': [0x92, 222], '‘': [0x91, 222], '“': [0x93, 333], '”': [0x94, 333], '•': [0x95, 350] };
+class MiniPDF {
+  constructor() { this.pages = []; this.images = []; this.k = 72 / 25.4; this.addPage(); this.fs = 10; this.bold = false; this.tc = '0 0 0'; }
+  addPage() { this.cur = []; this.pages.push(this.cur); return this; }
+  c3(r, g, b) { return [r, g, b].map((v) => (v / 255).toFixed(3)).join(' '); }
+  setFillColor(r, g, b) { this.cur.push(`${this.c3(r, g, b)} rg`); }
+  setDrawColor(r, g, b) { this.cur.push(`${this.c3(r, g, b)} RG`); }
+  setTextColor(r, g, b) { this.tc = this.c3(r, g, b); }
+  setFont(_f, style) { this.bold = style === 'bold'; }
+  setFontSize(n) { this.fs = n; }
+  X(mm) { return (mm * this.k).toFixed(2); }
+  Y(mm) { return ((297 - mm) * this.k).toFixed(2); }
+  rect(x, y, w, h, style) { this.cur.push(`${this.X(x)} ${this.Y(y + h)} ${this.X(w)} ${(h * this.k).toFixed(2)} re ${style === 'F' ? 'f' : 'S'}`); }
+  line(x1, y1, x2, y2) { this.cur.push(`0.3 w ${this.X(x1)} ${this.Y(y1)} m ${this.X(x2)} ${this.Y(y2)} l S`); }
+  charW(ch) { const w = WIN[ch]; if (w) return w[1]; const c = ch.charCodeAt(0); return c >= 32 && c <= 126 ? (this.bold ? HELV.b : HELV.n)[c - 32] : 556; }
+  getTextWidth(t) { let w = 0; for (const ch of String(t)) w += this.charW(ch); return (w / 1000) * this.fs / this.k; }
+  esc(t) {
+    let o = '';
+    for (const ch of String(t)) {
+      if (ch === '\\' || ch === '(' || ch === ')') o += '\\' + ch;
+      else if (WIN[ch]) o += '\\' + WIN[ch][0].toString(8);
+      else { const c = ch.charCodeAt(0); o += c >= 32 && c <= 126 ? ch : '?'; }
+    }
+    return o;
+  }
+  splitTextToSize(text, maxW) {
+    const out = [];
+    String(text).split('\n').forEach((para) => {
+      let line = '';
+      para.split(' ').forEach((w) => { const t = line ? line + ' ' + w : w; if (this.getTextWidth(t) > maxW && line) { out.push(line); line = w; } else line = t; });
+      out.push(line);
+    });
+    return out;
+  }
+  text(t, x, y, o = {}) {
+    const lines = Array.isArray(t) ? t : [t], lh = (o.lineHeightFactor || 1.15) * this.fs / this.k;
+    lines.forEach((ln, i) => {
+      const w = this.getTextWidth(ln), xx = o.align === 'right' ? x - w : o.align === 'center' ? x - w / 2 : x;
+      this.cur.push(`BT ${this.tc} rg /${this.bold ? 'F2' : 'F1'} ${this.fs} Tf ${this.X(xx)} ${this.Y(y + i * lh)} Td (${this.esc(ln)}) Tj ET`);
+    });
+  }
+  addImage(img, _t, x, y, w, h) {
+    const n = this.images.push(img); // img: { bytes:Uint8Array, w, h }
+    this.cur.push(`q ${this.X(w)} 0 0 ${(h * this.k).toFixed(2)} ${this.X(x)} ${this.Y(y + h)} cm /Im${n} Do Q`);
+  }
+  output() {
+    const te = new TextEncoder(), parts = [], offs = []; let len = 0;
+    const push = (x) => { const b = typeof x === 'string' ? te.encode(x) : x; parts.push(b); len += b.length; };
+    const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n`); (Array.isArray(body) ? body : [body]).forEach(push); push('\nendobj\n'); };
+    push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'.replace(/[^\x00-\x7f]/g, '%'));
+    const np = this.pages.length, ni = this.images.length;
+    const firstPage = 5 + ni; // 1 catalog, 2 pages, 3 F1, 4 F2, 5.. images, then page+content pairs
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, `<< /Type /Pages /Count ${np} /Kids [${this.pages.map((_, i) => `${firstPage + i * 2} 0 R`).join(' ')}] >>`);
+    obj(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+    obj(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+    this.images.forEach((im, i) => obj(5 + i, [`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`, im.bytes, '\nendstream']));
+    const xo = this.images.map((_, i) => `/Im${i + 1} ${5 + i} 0 R`).join(' ');
+    this.pages.forEach((pg, i) => {
+      const content = pg.join('\n'), pn = firstPage + i * 2;
+      obj(pn, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << ${xo} >> >> /Contents ${pn + 1} 0 R >>`);
+      obj(pn + 1, `<< /Length ${te.encode(content).length} >>\nstream\n${content}\nendstream`);
+    });
+    const total = firstPage + np * 2, xref = len;
+    push(`xref\n0 ${total}\n0000000000 65535 f \n${offs.slice(1, total).map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}`);
+    push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+}
+let logoData = null;
+const loadPdf = async () => MiniPDF;
+// logo drawn on the header colour and stored as JPEG (PDF-friendly)
+async function logoUrl() {
+  if (logoData) return logoData;
+  const img = new Image(); img.src = 'icons/logo-white.png';
+  await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d'); g.fillStyle = '#0D0D0F'; g.fillRect(0, 0, 256, 256); g.drawImage(img, 0, 0, 256, 256);
+  const b64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1];
+  logoData = { bytes: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), w: 256, h: 256 };
+  return logoData;
+}
+function savePdf(doc, name) {
+  const blob = doc.output('blob');
+  window.__lastPdf = blob;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000);
+  toast('Downloaded ' + name);
+}
+const rsAmt = (n) => 'Rs. ' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+function inWords(num) {
+  num = Math.round(Math.abs(Number(num) || 0));
+  if (!num) return 'Zero';
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const two = (n) => n < 20 ? a[n] : b[Math.floor(n / 10)] + (n % 10 ? ' ' + a[n % 10] : '');
+  const three = (n) => (n >= 100 ? a[Math.floor(n / 100)] + ' Hundred' + (n % 100 ? ' ' : '') : '') + (n % 100 ? two(n % 100) : '');
+  const parts = [];
+  const cr = Math.floor(num / 1e7), lk = Math.floor((num % 1e7) / 1e5), th = Math.floor((num % 1e5) / 1e3), rest = num % 1e3;
+  if (cr) parts.push(three(cr) + ' Crore'); if (lk) parts.push(two(lk) + ' Lakh'); if (th) parts.push(two(th) + ' Thousand'); if (rest) parts.push(three(rest));
+  return parts.join(' ');
+}
+function pdfHeader(doc, logo, right1, right2) {
+  doc.setFillColor(13, 13, 15); doc.rect(0, 0, 210, 34, 'F');
+  doc.addImage(logo, 'PNG', 14, 7, 20, 20);
+  doc.setTextColor(233, 180, 76); doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text('MR LAZY STUDIO', 40, 17);
+  doc.setTextColor(190, 190, 190); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text("We don't rush good work.  ·  mrlazystudio.in", 40, 24);
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.text(right1, 196, 16, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(right2, 196, 23, { align: 'right' });
+  doc.setTextColor(22, 22, 26);
+}
+function pdfTable(doc, x, y, w, title, rows, opts = {}) {
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(138, 98, 18); doc.text(title.toUpperCase(), x, y);
+  y += 3; doc.setDrawColor(220, 220, 220);
+  rows.forEach(([k, v, strong], i) => {
+    const h = 8;
+    if (strong) { doc.setFillColor(246, 241, 225); doc.rect(x, y, w, h, 'F'); }
+    else if (i % 2 === 0 && opts.zebra !== false) { doc.setFillColor(250, 250, 248); doc.rect(x, y, w, h, 'F'); }
+    doc.setTextColor(60, 60, 60); doc.setFont('helvetica', strong ? 'bold' : 'normal'); doc.setFontSize(strong ? 11 : 9.5);
+    doc.text(String(k), x + 3, y + 5.5);
+    doc.setTextColor(22, 22, 26); doc.setFont('helvetica', 'bold');
+    doc.text(String(v), x + w - 3, y + 5.5, { align: 'right' });
+    y += h; doc.line(x, y, x + w, y);
+  });
+  return y;
+}
+function payslipPage(doc, logo, x, p) {
+  const sm = x.summary || {}, ym = x.month.slice(0, 7);
+  pdfHeader(doc, logo, 'PAYSLIP', monthLabel(ym));
+  let y = 46;
+  const L = [['Employee', x.employee_name], ['Job title', x.job_title || '—'], ['Email', (p && p.email) || '—'], ['Joining date', p && p.joined_on ? fmtLong(p.joined_on) : '—']];
+  const R = [['Pay period', monthLabel(ym)], ['Paid on', fmtLong(x.paid_on)], ['Payment mode', x.pay_mode], ['Reference', x.reference || '—']];
+  doc.setFontSize(9.5);
+  L.forEach(([k, v], i) => { doc.setFont('helvetica', 'normal'); doc.setTextColor(120, 120, 120); doc.text(k, 14, y + i * 7); doc.setFont('helvetica', 'bold'); doc.setTextColor(22, 22, 26); doc.text(String(v), 44, y + i * 7); });
+  R.forEach(([k, v], i) => { doc.setFont('helvetica', 'normal'); doc.setTextColor(120, 120, 120); doc.text(k, 112, y + i * 7); doc.setFont('helvetica', 'bold'); doc.setTextColor(22, 22, 26); doc.text(String(v), 142, y + i * 7); });
+  y += 30;
+  const bk = x.bank || {};
+  const paidTo = x.pay_mode === 'UPI' && bk.upi ? `UPI ${bk.upi}` : `${bk.holder || ''} · ${bk.bank || ''} · A/c XXXX${bk.account_last4 || ''} · IFSC ${bk.ifsc || ''}`;
+  doc.setFont('helvetica', 'normal'); doc.setTextColor(120, 120, 120); doc.text('Paid to', 14, y); doc.setTextColor(22, 22, 26); doc.setFont('helvetica', 'bold'); doc.text(paidTo, 44, y);
+  y += 10;
+  const att = [['Working days', sm.working ?? '—'], ['Days present', sm.present ?? '—'], ['Paid leave', fmtN(sm.paid_leave)], ['Unpaid leave', fmtN(sm.unpaid_leave)],
+    ['Absent without leave', sm.absent ?? 0], ['Half days', sm.half_days ?? 0], ['Sundays counted (sandwich rule)', sm.sandwich_days ?? 0], ['Working days not employed', sm.not_employed_days ?? 0],
+    ['Deduction days', fmtN(x.deduction_days), true]];
+  const yA = pdfTable(doc, 14, y, 88, 'Attendance', att);
+  const adj = Number(x.adjustment) || 0;
+  const pay = [['Monthly salary', rsAmt(x.salary)], [`Per-day rate (salary / ${x.divisor})`, 'Rs. ' + Number(x.per_day).toLocaleString('en-IN', { minimumFractionDigits: 2 })],
+    [`Attendance deduction (${fmtN(x.deduction_days)} days)`, '- ' + rsAmt(x.deduction)]];
+  if (adj) pay.push([`Adjustment${x.adjustment_note ? ': ' + String(x.adjustment_note).slice(0, 26) : ''}`, (adj > 0 ? '+ ' : '- ') + rsAmt(Math.abs(adj))]);
+  pay.push(['NET PAY', rsAmt(x.net), true]);
+  const yP = pdfTable(doc, 108, y, 88, 'Salary', pay);
+  y = Math.max(yA, yP) + 10;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(60, 60, 60);
+  doc.text(`Net pay in words: Rupees ${inWords(x.net)} Only`, 14, y);
+  y += 7;
+  doc.setFontSize(8.5); doc.setTextColor(120, 120, 120);
+  doc.text(doc.splitTextToSize('Deduction days = absent days + unpaid leave days + Sundays counted under the sandwich rule + 0.5 x half days. Working days before joining or after the last working day are not paid.', 182), 14, y);
+  doc.setDrawColor(220, 220, 220); doc.line(14, 280, 196, 280);
+  doc.text('This is a computer-generated payslip and does not require a signature.', 14, 286);
+  doc.text('Mr Lazy Studio · mrlazystudio.in', 196, 286, { align: 'right' });
+}
+async function payslipPdf(list, personOf) {
+  const [J, logo] = await Promise.all([loadPdf(), logoUrl()]);
+  const doc = new J({ unit: 'mm', format: 'a4' });
+  list.forEach((x, i) => { if (i) doc.addPage(); payslipPage(doc, logo, x, typeof personOf === 'function' ? personOf(x.user_id) : personOf); });
+  const one = list.length === 1 ? list[0] : null;
+  savePdf(doc, one ? `Payslip ${one.employee_name.replace(/[^A-Za-z0-9 ]/g, '')} ${monthLabel(one.month.slice(0, 7))}.pdf` : `MLS Payslips ${monthLabel(list[0].month.slice(0, 7))}.pdf`);
+}
+async function experienceLetterPdf(p, r) {
+  const [J, logo] = await Promise.all([loadPdf(), logoUrl()]);
+  const doc = new J({ unit: 'mm', format: 'a4' });
+  pdfHeader(doc, logo, 'EXPERIENCE LETTER', r.letter_no || '');
+  const issued = new Date(r.letter_issued_at).toLocaleDateString('en-CA', { timeZone: TZ });
+  let y = 50;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(60, 60, 60);
+  doc.text(`Ref: ${r.letter_no}`, 20, y); doc.text(`Date: ${fmtLong(issued)}`, 190, y, { align: 'right' });
+  y += 18;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(22, 22, 26); doc.text('TO WHOM IT MAY CONCERN', 105, y, { align: 'center' });
+  y += 14;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(11.5);
+  const fn = firstName(p.name);
+  const paras = [
+    `This is to certify that ${p.name} was employed with Mr Lazy Studio as ${p.job_title || 'a team member'} from ${fmtLong(p.joined_on || joinDay(p))} to ${fmtLong(r.final_last_day)}.`,
+    `${fn} resigned from the studio, and the last working day was ${fmtLong(r.final_last_day)}. All exit formalities, including the handover of work, access and studio equipment, have been completed.`,
+    `We thank ${fn} for the contribution made to Mr Lazy Studio and wish ${fn} every success in future endeavours.`
+  ];
+  paras.forEach((t) => { const lines = doc.splitTextToSize(t, 170); doc.text(lines, 20, y, { lineHeightFactor: 1.6 }); y += lines.length * 7.4 + 6; });
+  y += 14;
+  doc.setFont('helvetica', 'bold'); doc.text('For Mr Lazy Studio', 20, y);
+  y += 28;
+  doc.setDrawColor(150, 150, 150); doc.line(20, y, 80, y);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text('Authorised Signatory', 20, y + 6);
+  doc.setDrawColor(220, 220, 220); doc.line(14, 280, 196, 280);
+  doc.setFontSize(8.5); doc.setTextColor(120, 120, 120);
+  doc.text('Mr Lazy Studio · mrlazystudio.in', 14, 286); doc.text(`Ref. ${r.letter_no}`, 196, 286, { align: 'right' });
+  savePdf(doc, `Experience Letter ${p.name.replace(/[^A-Za-z0-9 ]/g, '')}.pdf`);
+}
+
+/* ================= festival themes (automatic) ================= */
+const FESTS = [
+  { key: 'christmas', re: /christmas/i, emoji: '🎄', greet: 'Merry Christmas' },
+  { key: 'newyear', re: /new year/i, emoji: '🎆', greet: 'Happy New Year' },
+  { key: 'tricolour', re: /republic|independence|gandhi/i, emoji: '🇮🇳', greet: null },
+  { key: 'holi', re: /^holi\b/i, emoji: '🎨', greet: 'Happy Holi' },
+  { key: 'diwali', re: /diwali|deepavali/i, emoji: '🪔', greet: 'Happy Diwali' },
+  { key: 'rakhi', re: /raksha|rakhi/i, emoji: '🧡', greet: 'Happy Raksha Bandhan' },
+  { key: 'dussehra', re: /dussehra|vijaya/i, emoji: '🏹', greet: 'Happy Dussehra' }
+];
+function festivalNow() {
+  if (!S.holidays || !S.holidays.length) return null;
+  const today = todayStr();
+  let best = null;
+  for (const h of S.holidays) {
+    const f = FESTS.find((x) => x.re.test(h.name)); if (!f) continue;
+    const diff = daysBetween(today, h.day);
+    if (diff < -1 || diff > 7) continue;
+    const rank = diff >= 0 ? diff : 100;
+    if (!best || rank < best.rank) best = { f, h, diff, rank };
+  }
+  return best;
+}
+function applyFestival() {
+  const cur = festivalNow(), key = cur ? cur.f.key : '';
+  if ((document.body.dataset.fest || '') === key) return;
+  document.querySelectorAll('.fest-fx').forEach((e) => e.remove());
+  if (!key) { delete document.body.dataset.fest; return; }
+  document.body.dataset.fest = key;
+  const fx = document.createElement('div'); fx.className = 'fest-fx'; fx.setAttribute('aria-hidden', 'true');
+  fx.innerHTML = '<i class="strip"></i>' + Array.from({ length: 18 }, () => '<b></b>').join('');
+  document.body.appendChild(fx);
+}
+function festBanner() {
+  const cur = festivalNow(); if (!cur || cur.diff < 0) return '';
+  const { f, h, diff } = cur;
+  const title = diff === 0 ? (h.wish || f.greet || h.name) : diff === 1 ? `${h.name} is tomorrow` : `${h.name} is in ${diff} days`;
+  const sub = diff === 0 ? 'Warm wishes from all of us at Mr Lazy Studio.' : `${fmtDate(h.day, { weekday: 'long', day: 'numeric', month: 'long' })}${isWorking(h.day) || !holidayOn(h.day) ? '' : ' · office closed'}`;
+  return `<div class="card fest-card"><div class="row"><span class="fest-emoji">${f.emoji}</span><div class="col" style="gap:2px"><p style="font-weight:700">${esc(title)}</p><p class="tiny soft">${esc(sub)}</p></div></div></div>`;
+}
+
 /* =================== MANAGER =================== */
 async function loadManager() {
   const ym = S.ym, today = todayStr();
-  const from = `${ym}-01` < today ? `${ym}-01` : today;
-  const to = `${ym}-${monthDays(ym)}` > today ? `${ym}-${monthDays(ym)}` : today;
-  const [p, a, q, at, f, rs, n, rd, so] = await Promise.all([
+  const from = addDays(`${ym}-01` < today ? `${ym}-01` : today, -1);
+  const to = addDays(`${ym}-${pad(monthDays(ym))}` > today ? `${ym}-${pad(monthDays(ym))}` : today, 1);
+  const [p, a, q, at, f, rs, n, rd, so, pc] = await Promise.all([
     sb.from('profiles').select('*').order('name'),
     sb.from('attendance').select('*').gte('day', from).lte('day', to),
     sb.from('requests').select('*').or(`status.eq.pending,start_date.gte.${addDays(from, -62)}`).order('created_at', { ascending: false }).limit(400),
@@ -1157,15 +1663,25 @@ async function loadManager() {
     sb.from('resignations').select('*').order('submitted_at', { ascending: false }),
     sb.from('notices').select('*').order('created_at', { ascending: false }).limit(50),
     sb.from('notice_reads').select('*'),
-    sb.from('month_signoffs').select('*').eq('month', `${ym}-01`)
+    sb.from('month_signoffs').select('*').eq('month', `${ym}-01`),
+    sb.from('profile_changes').select('*').eq('status', 'pending').order('created_at')
   ]);
-  for (const r of [p, a, q, at, f, rs, n, rd, so]) if (r.error) throw r.error;
-  Object.assign(S.data, { people: p.data, att: a.data, reqs: q.data, todayAtt: at.data, faces: f.data, resign: rs.data, notices: n.data, reads: rd.data, signoffs: so.data });
-  S.data.team = p.data.filter((x) => x.role === 'employee' && x.active);
+  for (const r of [p, a, q, at, f, rs, n, rd, so, pc]) if (r.error) throw r.error;
+  Object.assign(S.data, { people: p.data, att: a.data, reqs: q.data, todayAtt: at.data, faces: f.data, resign: rs.data, notices: n.data, reads: rd.data, signoffs: so.data, changes: pc.data });
+  const today2 = todayStr();
+  S.data.employees = p.data.filter((x) => x.role === 'employee' && x.status === 'approved');
+  // current team: approved, active and not past their last working day
+  S.data.team = S.data.employees.filter((x) => x.active && !(lastDayOf(x.id) && lastDayOf(x.id) < today2) && !(x.joined_on && x.joined_on > today2));
+  S.data.registrations = p.data.filter((x) => x.role === 'employee' && x.status === 'pending');
+}
+// employees who worked at any point in the month
+function monthStaff(ym) {
+  const a = `${ym}-01`, b = `${ym}-${pad(monthDays(ym))}`;
+  return (S.data.employees || []).filter((x) => (!x.joined_on || x.joined_on <= b) && !(lastDayOf(x.id) && lastDayOf(x.id) < a));
 }
 function pendingCount() {
   const d = S.data;
-  return d.reqs.filter((q) => q.status === 'pending').length + d.faces.filter((f) => f.status === 'pending').length
+  return d.reqs.filter((q) => q.status === 'pending').length + d.faces.filter((f) => f.status === 'pending').length + (d.registrations || []).length + (d.changes || []).length
     + d.resign.filter((r) => r.status === 'pending').length + d.todayAtt.concat(d.att).filter((a, i, arr) => a.review_status === 'pending' && arr.findIndex((x) => x.id === a.id) === i).length;
 }
 function mgrTabs() {
@@ -1177,9 +1693,9 @@ const nameOf = (id) => (S.data.people.find((p) => p.id === id) || {}).name || 'U
 
 function todayState(p) {
   const today = todayStr(), a = S.data.todayAtt.find((x) => x.user_id === p.id);
-  const lv = S.data.reqs.find((q) => q.user_id === p.id && q.kind === 'leave' && q.status === 'approved' && q.start_date <= today && q.end_date >= today);
+  const lv = S.data.reqs.find((q) => q.user_id === p.id && LEAVE_KINDS.includes(q.kind) && q.status === 'approved' && q.start_date <= today && q.end_date >= today);
   if (a && a.status) return { a, key: a.status, label: a.review_status === 'pending' ? 'Review' : STATUS[a.status][0], color: a.review_status === 'pending' ? 'accent' : STATUS[a.status][1] };
-  if (lv) return { key: 'leave', label: 'On leave', color: 'blue' };
+  if (lv) return { key: 'leave', label: lv.kind === 'half_day_leave' ? (lv.half === 'first' ? 'Half day (1st)' : 'Half day (2nd)') : 'On leave', color: 'blue' };
   const late = nowMin() > tmin(S.settings.late_after);
   return { key: 'absent', label: late ? 'Not in' : 'Not yet', color: late ? 'red' : '' };
 }
@@ -1194,6 +1710,7 @@ function mgrToday() {
       <div class="col" style="gap:4px"><p class="eyebrow">${fmtDate(today)}</p><h1 class="title">Today</h1></div>
       ${refreshBtn()}
     </div>
+    ${festBanner()}
     ${hol ? `<div class="card warn"><p class="eyebrow c-accent">Holiday</p><p>${esc(hol.name)} — office closed.</p></div>` : ''}
     ${bdays.map((p) => `<div class="card warn"><div class="row">${ic('gift')}<p class="small">Today is <b>${esc(p.name)}</b>’s birthday.</p></div></div>`).join('')}
     <div class="grid4">
@@ -1259,7 +1776,8 @@ function mgrApprovals() {
   const resigns = d.resign.filter((r) => r.status === 'pending');
   const reqs = d.reqs.filter((q) => q.status === 'pending');
   const done = d.reqs.filter((q) => ['approved', 'rejected'].includes(q.status)).slice(0, 15);
-  const none = !faces.length && !reviews.length && !resigns.length && !reqs.length;
+  const regs = d.registrations || [], changes = d.changes || [];
+  const none = !faces.length && !reviews.length && !resigns.length && !reqs.length && !regs.length && !changes.length;
   const reqCard = (q, act) => {
     const [l, c] = RSTAT[q.status];
     return `<div class="card ${act ? '' : 'tight'}">
@@ -1274,6 +1792,16 @@ function mgrApprovals() {
   mount(`<main class="screen">
     <div class="between"><h1 class="title">Approvals</h1>${refreshBtn()}</div>
     ${none ? '<div class="card tight"><p class="small muted">Nothing awaiting approval.</p></div>' : ''}
+    ${regs.length ? `<p class="eyebrow">New registrations</p>${regs.map((p) => `<div class="card">
+      <div class="between"><p style="font-weight:600">${esc(p.name)}</p><span class="pill accent">New</span></div>
+      <p class="small soft">${esc(p.job_title || '')} · joining ${p.joined_on ? fmtLong(p.joined_on) : '—'} · ${p.salary ? inr(p.salary) + '/month' : ''}</p>
+      <p class="tiny muted">${esc(p.email)} · submitted ${p.submitted_at ? fmtStamp(p.submitted_at) : ''}</p>
+      <button class="btn primary" data-reg="${p.id}">Review details</button></div>`).join('')}` : ''}
+    ${changes.length ? `<p class="eyebrow">Detail changes</p>${changes.map((c) => { const p = S.data.people.find((x) => x.id === c.user_id) || {}; return `<div class="card">
+      <p style="font-weight:600">${esc(p.name || 'Unknown')}</p>
+      <div class="tablebox"><table class="table"><thead><tr><th>Field</th><th>Current</th><th>New</th></tr></thead><tbody>${Object.entries(c.changes).map(([k, x]) => `<tr><td>${esc(FIELD_LABEL[k] || k)}</td><td>${esc(p[k] || '—')}</td><td><b>${esc(x || '—')}</b></td></tr>`).join('')}</tbody></table></div>
+      <p class="tiny muted">Requested ${fmtStamp(c.created_at)}</p>
+      <div class="grid2"><button class="btn ghost" data-chg-no="${c.id}">Decline</button><button class="btn primary" data-chg-ok="${c.id}">Approve</button></div></div>`; }).join('')}` : ''}
     ${faces.length ? `<p class="eyebrow">Face registration</p>${faces.map((f) => `<div class="card">
       <div class="row"><img class="thumb" style="width:72px;height:96px" data-selfie="${esc(f.selfie_path)}" alt="Reference photo"><div class="col" style="gap:2px"><p style="font-weight:600">${esc(nameOf(f.user_id))}</p><p class="tiny muted">Submitted ${fmtStamp(f.submitted_at)}</p><p class="tiny soft">Approve only if the face is clear, uncovered and belongs to this employee.</p></div></div>
       <div class="grid2"><button class="btn ghost" data-face-no="${f.user_id}">Decline</button><button class="btn primary" data-face-ok="${f.user_id}">Approve</button></div></div>`).join('')}` : ''}
@@ -1323,6 +1851,20 @@ function mgrApprovals() {
   };
   bind('[data-rev-ok]', 'click', (e) => review(+e.currentTarget.dataset.revOk, true));
   bind('[data-rev-no]', 'click', (e) => review(+e.currentTarget.dataset.revNo, false));
+  bind('[data-reg]', 'click', (e) => reviewRegistration(S.data.people.find((x) => x.id === e.currentTarget.dataset.reg)));
+  const chg = async (id, ok, note) => {
+    const { error } = await sb.rpc('decide_profile_change', { p_id: id, p_approve: ok, p_note: note || null });
+    if (error) return toast(errMsg(error), true);
+    toast(ok ? 'Change approved' : 'Change declined'); closeModal(); await refresh();
+  };
+  bind('[data-chg-ok]', 'click', (e) => chg(+e.currentTarget.dataset.chgOk, true));
+  bind('[data-chg-no]', 'click', (e) => {
+    const id = +e.currentTarget.dataset.chgNo;
+    const m = openModal(`<h2 class="h2">Decline change</h2><div class="field"><label for="rn">Reason (shown to employee)</label><input id="rn"></div>
+      <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn danger" id="rj">Decline</button></div>`);
+    bind('#mx', 'click', closeModal, m);
+    bind('#rj', 'click', () => chg(id, false, val('rn').trim()), m);
+  });
   bind('[data-resign]', 'click', (e) => {
     const r = d.resign.find((x) => x.id === +e.currentTarget.dataset.resign);
     const m = openModal(`<h2 class="h2">Resignation — ${esc(nameOf(r.user_id))}</h2>
@@ -1339,10 +1881,211 @@ function mgrApprovals() {
   });
 }
 
+function probationChips(joinId, outId) {
+  return `<div class="chips" role="group" aria-label="Probation length">${[[3, '3 months'], [6, '6 months'], [0, 'No probation']].map(([n, l]) => `<button class="chip" type="button" data-prob="${n}" data-join="${joinId}" data-out="${outId}">${l}</button>`).join('')}</div>`;
+}
+function bindProbationChips(root) {
+  bind('[data-prob]', 'click', (e) => {
+    const b = e.currentTarget, n = +b.dataset.prob, j = document.getElementById(b.dataset.join).value, out = document.getElementById(b.dataset.out);
+    out.value = n && j ? addDays(addMonths(j, n), -1) : '';
+  }, root);
+}
+function reviewRegistration(p) {
+  if (!p) return;
+  const defProb = p.joined_on ? addDays(addMonths(p.joined_on, S.settings.probation_months || 3), -1) : '';
+  const m = openModal(`<div class="between"><h2 class="h2">${esc(p.name)}</h2><button class="btn ghost small" id="mx">Close</button></div>
+    <p class="tiny muted">${esc(p.email)} · submitted ${p.submitted_at ? fmtStamp(p.submitted_at) : ''}</p>
+    ${rowsTable([['Mobile', p.phone], ['Date of birth', p.dob ? fmtLong(p.dob) : '—'], ['Account holder', p.bank_holder], ['Bank', p.bank_name], ['Account number', p.bank_account], ['IFSC', p.bank_ifsc], ['UPI ID', p.upi_id || '—']])}
+    <p class="eyebrow">Confirm job details</p>
+    <div class="field"><label for="a_job">Job title</label><input id="a_job" list="jobs2" value="${esc(p.job_title || '')}"><datalist id="jobs2">${JOB_TITLES.map((j) => `<option value="${j}">`).join('')}</datalist></div>
+    <div class="grid2"><div class="field"><label for="a_join">Joining date</label><input id="a_join" type="date" value="${esc(p.joined_on || '')}"></div>
+    <div class="field"><label for="a_sal">Monthly salary (₹)</label><input id="a_sal" type="number" min="1" step="1" value="${p.salary ? Math.round(p.salary) : ''}"></div></div>
+    <div class="field"><label for="a_prob">Probation until</label><input id="a_prob" type="date" value="${defProb}"></div>
+    ${probationChips('a_join', 'a_prob')}
+    <p class="tiny muted">The employee entered these details. Correct them if needed before approving. No paid leave is given until probation ends.</p>
+    <div class="grid2"><button class="btn ghost" id="a_no">Request changes</button><button class="btn primary" id="a_ok">Approve</button></div>`);
+  bindProbationChips(m);
+  bind('#mx', 'click', closeModal, m);
+  bind('#a_ok', 'click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const { error } = await sb.rpc('approve_employee', { p_user: p.id, p_job_title: val('a_job').trim(), p_joined_on: val('a_join') || null, p_salary: val('a_sal') || null, p_probation_until: val('a_prob') || null });
+    if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+    closeModal(); toast(`${firstName(p.name)} approved`); await refresh();
+  }, m);
+  bind('#a_no', 'click', () => {
+    const m2 = openModal(`<h2 class="h2">Request changes</h2><p class="small soft">${esc(p.name)} will be asked to correct the details and submit again.</p>
+      <div class="field"><label for="rn">What needs to change?</label><textarea id="rn" rows="3" placeholder="e.g. Please check the IFSC code."></textarea></div>
+      <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn danger" id="rj">Send</button></div>`);
+    bind('#mx', 'click', closeModal, m2);
+    bind('#rj', 'click', async () => {
+      const { error } = await sb.rpc('reject_employee', { p_user: p.id, p_note: val('rn').trim() });
+      if (error) return toast(errMsg(error), true);
+      closeModal(); toast('Sent back for changes'); await refresh();
+    }, m2);
+  });
+}
+async function employeePage(uid) {
+  const p = S.data.people.find((x) => x.id === uid); if (!p) return closePage();
+  const f = S.data.faces.find((x) => x.user_id === uid);
+  const r = S.data.resign.find((x) => x.user_id === uid && ['pending', 'accepted'].includes(x.status));
+  mountPage(`${pageHead(p.name)}<div class="center"><div class="spinner"></div></div>`);
+  const { data: slips } = await sb.from('payslips').select('*').eq('user_id', uid).order('month', { ascending: false });
+  if (!S.page) return;
+  let show = false;
+  const draw = () => {
+    const ld = r && r.status === 'accepted' ? r.final_last_day : null, today = todayStr();
+    mountPage(`${pageHead(p.name)}
+      <div class="row" style="flex-wrap:wrap;gap:6px">${p.job_title ? `<span class="pill">${esc(p.job_title)}</span>` : ''}${inProbation(p) ? `<span class="pill orange">Probation until ${fmtDate(p.probation_until)}</span>` : '<span class="pill green">Confirmed</span>'}${ld ? `<span class="pill red">${ld < today ? 'Left' : 'Leaving'} ${fmtDate(ld)}</span>` : ''}</div>
+      ${rowsTable(detailRows(p, show))}
+      <div class="grid2"><button class="btn ghost small" id="showacc">${show ? 'Hide' : 'Show'} account number</button><button class="btn ghost small" id="edit">${ic('edit', 16)}Edit job & salary</button></div>
+      <div class="card tight"><p class="small">Device: ${p.devices && p.devices.length ? 'registered' : 'not registered'} · Face: ${f ? f.status : 'not registered'}</p>
+        <div class="grid2">${p.devices && p.devices.length ? `<button class="btn ghost small" id="rdev">Reset device</button>` : '<span></span>'}${f ? `<button class="btn ghost small" id="rface">Reset face</button>` : '<span></span>'}</div></div>
+      ${r && r.status === 'accepted' ? exitCard(r) : ''}
+      <p class="eyebrow">Payslips</p>
+      <div class="list">${(slips || []).map((x) => `<div class="item"><div class="grow"><p class="name">${monthLabel(x.month.slice(0, 7))}</p><p class="tiny muted">${inr(x.net)} · paid ${fmtDate(x.paid_on)} · ${esc(x.pay_mode)}</p></div><button class="btn ghost small" data-slip="${x.id}">${ic('down', 16)}PDF</button></div>`).join('') || '<p class="small muted">No payslips yet.</p>'}</div>`);
+    bind('#back', 'click', () => openPage(teamPage));
+    bind('#showacc', 'click', () => { show = !show; draw(); });
+    bind('#edit', 'click', () => editEmployee(p));
+    bind('#rdev', 'click', async () => {
+      const { error } = await sb.rpc('reset_device', { p_user: uid });
+      if (error) return toast(errMsg(error), true);
+      toast('Device reset. The employee can now sign in on a new device.'); await refresh(); openPage(() => employeePage(uid));
+    });
+    bind('#rface', 'click', async () => {
+      const { error } = await sb.rpc('reset_face', { p_user: uid });
+      if (error) return toast(errMsg(error), true);
+      toast('Face registration reset. The employee will be asked for a new photo.'); await refresh(); openPage(() => employeePage(uid));
+    });
+    bind('[data-slip]', 'click', (e) => { const x = slips.find((y) => y.id === +e.currentTarget.dataset.slip); withBusy(e.currentTarget, () => payslipPdf([x], p)); });
+    bind('#dlx', 'click', (e) => withBusy(e.currentTarget, () => experienceLetterPdf(p, r)));
+    const chk = () => { const b = document.getElementById('rel'); if (b) b.disabled = !['h_files', 'h_access', 'h_equip'].every((id) => document.getElementById(id).checked); };
+    bind('#h_files,#h_access,#h_equip', 'change', chk);
+    bind('#rel', 'click', async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      const { error } = await sb.rpc('release_experience_letter', { p_id: r.id, p_handover: { files: true, access: true, equipment: true } });
+      if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+      toast('Experience letter issued. The employee has been notified.'); await refresh(); openPage(() => employeePage(uid));
+    });
+  };
+  draw();
+}
+function exitCard(r) {
+  if (r.letter_issued_at) return `<div class="card good"><p class="eyebrow">Experience letter</p><p class="small">Issued ${fmtStamp(r.letter_issued_at)} · Ref. ${esc(r.letter_no)}</p><button class="btn ghost small" id="dlx">${ic('down', 16)}Download</button></div>`;
+  const ready = todayStr() >= r.final_last_day;
+  return `<div class="card warn"><p class="eyebrow">Exit · last working day ${fmtLong(r.final_last_day)}</p>
+    <label class="check"><input type="checkbox" id="h_files"> All project files and work status handed over</label>
+    <label class="check"><input type="checkbox" id="h_access"> All passwords and access handed over or removed</label>
+    <label class="check"><input type="checkbox" id="h_equip"> All studio equipment returned</label>
+    ${ready ? '<button class="btn primary" id="rel" disabled>Release experience letter</button>' : `<p class="tiny muted">The experience letter can be released from ${fmtLong(r.final_last_day)}.</p>`}</div>`;
+}
+function editEmployee(p) {
+  const m = openModal(`<h2 class="h2">Edit job & salary</h2><p class="small muted">${esc(p.name)}</p>
+    <div class="field"><label for="e_job">Job title</label><input id="e_job" list="jobs3" value="${esc(p.job_title || '')}"><datalist id="jobs3">${JOB_TITLES.map((j) => `<option value="${j}">`).join('')}</datalist></div>
+    <div class="grid2"><div class="field"><label for="e_join">Joining date</label><input id="e_join" type="date" value="${esc(p.joined_on || '')}"></div>
+    <div class="field"><label for="e_sal">Monthly salary (₹)</label><input id="e_sal" type="number" min="1" step="1" value="${p.salary ? Math.round(p.salary) : ''}"></div></div>
+    <div class="field"><label for="e_prob">Probation until (leave empty for none)</label><input id="e_prob" type="date" value="${esc(p.probation_until || '')}"></div>
+    ${probationChips('e_join', 'e_prob')}
+    <p class="tiny muted">A new salary applies to payslips not yet marked as paid. All changes are recorded in the audit log.</p>
+    <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn primary" id="es">Save</button></div>`);
+  bindProbationChips(m);
+  bind('#mx', 'click', closeModal, m);
+  bind('#es', 'click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const { error } = await sb.rpc('update_employee', { p_user: p.id, p_job_title: val('e_job').trim(), p_joined_on: val('e_join') || null, p_salary: val('e_sal') || null, p_probation_until: val('e_prob') || null });
+    if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+    closeModal(); toast('Saved'); await refresh(); openPage(() => employeePage(p.id));
+  }, m);
+}
+
+/* ---------- payroll ---------- */
+async function payrollPage() {
+  if (!S.payYm || S.payYm >= monthOf(todayStr())) S.payYm = shiftMonth(monthOf(todayStr()), -1);
+  const ym = S.payYm, a = `${ym}-01`, b = `${ym}-${pad(monthDays(ym))}`;
+  mountPage(`${pageHead('Payroll')}<div class="center"><div class="spinner"></div></div>`);
+  const staff = monthStaff(ym);
+  const ids = staff.map((p) => p.id);
+  const [att, rq, ps, so] = ids.length ? await Promise.all([
+    sb.from('attendance').select('*').in('user_id', ids).gte('day', addDays(a, -1)).lte('day', addDays(b, 1)),
+    sb.from('requests').select('*').in('user_id', ids).lte('start_date', addDays(b, 1)).gte('end_date', addDays(a, -1)),
+    sb.from('payslips').select('*').eq('month', a),
+    sb.from('month_signoffs').select('*').eq('month', a)
+  ]) : [{ data: [] }, { data: [] }, { data: [] }, { data: [] }];
+  for (const x of [att, rq, ps, so]) if (x.error) { toast(errMsg(x.error), true); return; }
+  if (!S.page) return;
+  const rows = staff.map((p) => {
+    const m = computeMonth(ym, att.data.filter((x) => x.user_id === p.id), rq.data.filter((x) => x.user_id === p.id), joinDay(p), lastDayOf(p.id));
+    return { p, m, c: salaryCalc(p.salary, m.payCutDays), slip: ps.data.find((x) => x.user_id === p.id), signed: so.data.some((x) => x.user_id === p.id) };
+  });
+  const paid = rows.filter((r) => r.slip);
+  const total = rows.reduce((t, r) => t + (r.slip ? Number(r.slip.net) : r.c.net), 0);
+  mountPage(`${pageHead('Payroll')}
+    <div class="between card tight" style="padding:6px;flex-direction:row">
+      <button class="btn ghost icon" id="pprev" aria-label="Previous month" style="border:none;background:none">${ic('left', 20)}</button>
+      <p style="font-weight:700;letter-spacing:.1em;text-transform:uppercase">${monthLabel(ym)}</p>
+      <button class="btn ghost icon" id="pnext" aria-label="Next month" style="border:none;background:none" ${shiftMonth(ym, 1) >= monthOf(todayStr()) ? 'disabled' : ''}>${ic('right', 20)}</button></div>
+    <div class="grid3"><div class="stat"><b>${rows.length}</b><span>Employees</span></div><div class="stat"><b class="c-green">${paid.length}</b><span>Paid</span></div><div class="stat"><b style="font-size:18px">${inr(total)}</b><span>Total net</span></div></div>
+    <p class="tiny muted">Per day = salary ÷ ${S.settings.salary_divisor || 26}. Deduction days = absent + unpaid leave + Sundays counted (sandwich) + ½ × half days + working days not employed. Salary is due by the ${S.settings.salary_day || 10}th.</p>
+    <div class="list">${rows.map(({ p, m, c, slip, signed }) => `<div class="card">
+      <div class="between"><p style="font-weight:600">${esc(p.name)}</p>${slip ? '<span class="pill green">Paid</span>' : '<span class="pill orange">Due</span>'}</div>
+      <p class="tiny muted">${esc(p.job_title || '')} · salary ${inr(p.salary)} · summary ${signed ? '<span class="c-green">signed ✓</span>' : 'not signed'}</p>
+      ${slip ? `<p class="small">Paid <b>${inr(slip.net)}</b> on ${fmtDate(slip.paid_on)} · ${esc(slip.pay_mode)}${slip.reference ? ` · ${esc(slip.reference)}` : ''}</p>
+        <div class="grid2"><button class="btn ghost small" data-undo="${slip.id}">Undo</button><button class="btn ghost small" data-pdf="${slip.id}">${ic('down', 16)}Payslip</button></div>`
+      : `<p class="small">Deduction days <b>${fmtN(m.payCutDays)}</b> · deduction <b class="c-red">${inr(c.deduction)}</b> · net <b>${inr(c.net)}</b></p>
+        <button class="btn primary" data-pay="${p.id}">Mark salary as paid</button>`}</div>`).join('') || '<p class="small muted">No employees for this month.</p>'}</div>
+    ${paid.length ? `<button class="btn ghost" id="allpdf">${ic('down', 18)}Download all payslips (PDF)</button>` : ''}
+    <button class="btn ghost" id="pcsv">${ic('down', 18)}Download salary sheet (Excel)</button>`);
+  bind('#pprev', 'click', () => { S.payYm = shiftMonth(ym, -1); payrollPage(); });
+  bind('#pnext', 'click', () => { S.payYm = shiftMonth(ym, 1); payrollPage(); });
+  const personOf = (id) => S.data.people.find((x) => x.id === id);
+  bind('[data-pdf]', 'click', (e) => { const x = ps.data.find((y) => y.id === +e.currentTarget.dataset.pdf); withBusy(e.currentTarget, () => payslipPdf([x], personOf(x.user_id))); });
+  bind('#allpdf', 'click', (e) => withBusy(e.currentTarget, () => payslipPdf(paid.map((r) => r.slip), personOf)));
+  bind('#pcsv', 'click', () => {
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const head = ['Name', 'Email', 'Job title', 'Monthly salary', 'Working days', 'Present', 'Paid leave', 'Unpaid leave', 'Absent', 'Half days', 'Sundays counted', 'Days not employed', 'Deduction days', 'Per day', 'Deduction', 'Adjustment', 'Net pay', 'Status', 'Paid on', 'Mode', 'Reference', 'Account holder', 'Bank', 'Account number', 'IFSC', 'UPI'];
+    const lines = [head.map(q).join(',')].concat(rows.map(({ p, m, c, slip }) => [p.name, p.email, p.job_title, p.salary, m.working, m.present, fmtN(m.paid), fmtN(m.unpaid), m.absent, m.halfTotal, m.sandwich, m.notEmployed,
+      slip ? slip.deduction_days : m.payCutDays, slip ? slip.per_day : c.perDay, slip ? slip.deduction : c.deduction, slip ? slip.adjustment : 0, slip ? slip.net : c.net, slip ? 'Paid' : 'Due',
+      slip ? slip.paid_on : '', slip ? slip.pay_mode : '', slip ? slip.reference || '' : '', p.bank_holder, p.bank_name, p.bank_account, p.bank_ifsc, p.upi_id || ''].map(q).join(',')));
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = `MLS-salary-${ym}.csv`;
+    document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(el.href), 5000);
+  });
+  bind('[data-undo]', 'click', (e) => {
+    const id = +e.currentTarget.dataset.undo;
+    const m = openModal(`<h2 class="h2">Undo salary payment?</h2><p class="small soft">The payslip will be removed and the salary will show as due again. Use this only to correct a mistake. The employee is not notified.</p>
+      <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn danger" id="ok">Undo</button></div>`);
+    bind('#mx', 'click', closeModal, m);
+    bind('#ok', 'click', async () => { const { error } = await sb.rpc('undo_salary_paid', { p_id: id }); if (error) return toast(errMsg(error), true); closeModal(); toast('Payment undone'); payrollPage(); }, m);
+  });
+  bind('[data-pay]', 'click', (e) => {
+    const row = rows.find((r) => r.p.id === e.currentTarget.dataset.pay), { p, m, c } = row;
+    const md = openModal(`<div class="between"><h2 class="h2">Mark salary as paid</h2><button class="btn ghost small" id="mx">Close</button></div>
+      <p class="small muted">${esc(p.name)} · ${monthLabel(ym)}</p>
+      ${rowsTable([['Monthly salary', inr(p.salary)], ['Absent', m.absent], ['Unpaid leave', fmtN(m.unpaid)], ['Half days', m.halfTotal], ['Sundays counted (sandwich)', m.sandwich], ['Working days not employed', m.notEmployed], ['Deduction days', fmtN(m.payCutDays)], [`Deduction (₹${c.perDay}/day)`, inr(c.deduction)]])}
+      <div class="grid2"><div class="field"><label for="p_adj">Adjustment (₹, + or −)</label><input id="p_adj" type="number" step="1" value="0"></div>
+      <div class="field"><label for="p_note">Adjustment note</label><input id="p_note" placeholder="e.g. Bonus"></div></div>
+      <div class="card tight"><p>Net pay: <b id="p_net">${inr(c.net)}</b></p></div>
+      <div class="grid2"><div class="field"><label for="p_on">Paid on</label><input id="p_on" type="date" value="${todayStr()}"></div>
+      <div class="field"><label for="p_mode">Mode</label><select id="p_mode">${['Bank transfer', 'UPI', 'Cash', 'Cheque'].map((x) => `<option>${x}</option>`).join('')}</select></div></div>
+      <div class="field"><label for="p_ref">Transaction reference / UTR (optional)</label><input id="p_ref" autocomplete="off"></div>
+      <p class="tiny muted">Pay to: ${esc(p.bank_holder || '')} · ${esc(p.bank_name || '')} · A/c ${esc(p.bank_account || '')} · ${esc(p.bank_ifsc || '')}${p.upi_id ? ` · UPI ${esc(p.upi_id)}` : ''}</p>
+      <p class="tiny muted">The app only records the payment. Send the money from your bank or UPI app first. ${esc(firstName(p.name))} will get a notification, an email and the payslip.</p>
+      <button class="btn primary" id="p_go">Confirm — salary paid</button>`);
+    bind('#mx', 'click', closeModal, md);
+    bind('#p_adj', 'input', () => { const adj = Math.round(Number(val('p_adj')) || 0); document.getElementById('p_net').textContent = inr(Math.max(0, c.net + adj)); }, md);
+    bind('#p_go', 'click', async (ev) => {
+      const btn = ev.currentTarget; btn.disabled = true;
+      const { error } = await sb.rpc('mark_salary_paid', { p_user: p.id, p_month: a, p_summary: summaryJson(m), p_deduction_days: m.payCutDays,
+        p_adjustment: Math.round(Number(val('p_adj')) || 0), p_adjustment_note: val('p_note').trim() || null, p_paid_on: val('p_on') || null, p_mode: val('p_mode'), p_reference: val('p_ref').trim() || null });
+      if (error) { toast(errMsg(error), true); btn.disabled = false; return; }
+      closeModal(); toast(`Salary marked as paid. ${firstName(p.name)} has been notified.`); payrollPage();
+    }, md);
+  });
+}
+
 function reportRows() {
   const ym = S.ym;
-  return S.data.team.map((p) => ({
-    p, m: computeMonth(ym, S.data.att.filter((a) => a.user_id === p.id && monthOf(a.day) === ym), S.data.reqs.filter((q) => q.user_id === p.id), joinDay(p)),
+  return monthStaff(ym).map((p) => ({
+    p, m: computeMonth(ym, S.data.att.filter((a) => a.user_id === p.id), S.data.reqs.filter((q) => q.user_id === p.id), joinDay(p), lastDayOf(p.id)),
     signed: S.data.signoffs.some((s) => s.user_id === p.id)
   }));
 }
@@ -1353,9 +2096,9 @@ function mgrReport() {
     ${monthNav()}
     <div class="tablebox"><table class="table">
       <thead><tr><th>Name</th><th>Present</th><th>Late</th><th>½ Day</th><th>Paid</th><th>Unpaid</th><th>Deduct</th><th>Signed</th></tr></thead>
-      <tbody>${rows.map(({ p, m, signed }) => `<tr data-row="${p.id}" style="cursor:pointer"><td><b>${esc(firstName(p.name))}</b></td><td>${m.present}</td><td class="c-orange">${m.late}</td><td class="c-orange">${m.halfTotal}</td><td class="c-blue">${m.paid}</td><td>${m.unpaid + m.absent}</td><td class="c-red">${m.cutDays}</td><td>${signed ? '<span class="c-green">✓</span>' : '—'}</td></tr>`).join('')}</tbody>
+      <tbody>${rows.map(({ p, m, signed }) => `<tr data-row="${p.id}" style="cursor:pointer"><td><b>${esc(firstName(p.name))}</b></td><td>${m.present}</td><td class="c-orange">${m.late}</td><td class="c-orange">${m.halfTotal}</td><td class="c-blue">${fmtN(m.paid)}</td><td>${fmtN(m.unpaid + m.absent + m.sandwich)}</td><td class="c-red">${m.cutDays}</td><td>${signed ? '<span class="c-green">✓</span>' : '—'}</td></tr>`).join('')}</tbody>
     </table></div>
-    <p class="tiny muted">½ Day includes arrivals after ${fmtT(S.settings.halfday_after)} and one for every ${S.settings.lates_per_halfday} late arrivals. Unpaid includes unpaid leave and absence without leave. Tap a name for details.</p>
+    <p class="tiny muted">½ Day includes arrivals after ${fmtT(S.settings.halfday_after)} and one for every ${S.settings.lates_per_halfday} late arrivals. Unpaid includes unpaid leave, absence without leave and Sundays counted under the sandwich rule. Tap a name for details.</p>
     <button class="btn primary" id="csv">${ic('down', 18)}Download Excel</button>
   </main>${mgrTabs()}`);
   bindMonthNav(async () => { await refresh(); });
@@ -1363,19 +2106,19 @@ function mgrReport() {
   bind('#csv', 'click', () => downloadCsv(rows));
 }
 function downloadCsv(rows) {
-  const head = ['Name', 'Email', 'Working days', 'Present', 'On time', 'Late', 'Half day (after cut-off)', 'Half day (late rule)', 'Paid leave', 'Unpaid leave', 'Absent without leave', 'Early departures (not informed)', 'Deduction days', 'Signed by employee'];
+  const head = ['Name', 'Email', 'Job title', 'Working days', 'Present', 'On time', 'Late', 'Half day (after cut-off)', 'Half day (late rule)', 'Paid leave', 'Unpaid leave', 'Absent without leave', 'Sundays counted (sandwich)', 'Working days not employed', 'Early departures (not informed)', 'Deduction days', 'Monthly salary', 'Salary deduction', 'Net salary', 'Signed by employee'];
   const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
   const lines = [head.map(q).join(',')].concat(rows.map(({ p, m, signed }) =>
-    [p.name, p.email, m.working, m.present, m.on_time, m.late, m.half, m.latePenalty, m.paid, m.unpaid, m.absent, m.earlyNoInfo, m.cutDays, signed ? 'Yes' : 'No'].map(q).join(',')));
+    { const c = salaryCalc(p.salary, m.payCutDays); return [p.name, p.email, p.job_title || '', m.working, m.present, m.on_time, m.late, m.half, m.latePenalty, fmtN(m.paid), fmtN(m.unpaid), m.absent, m.sandwich, m.notEmployed, m.earlyNoInfo, m.payCutDays, p.salary || '', c.deduction, c.net, signed ? 'Yes' : 'No'].map(q).join(','); }));
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `MLS-attendance-${S.ym}.csv`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function openPersonMonth(uid) {
   const ym = S.ym, p = S.data.people.find((x) => x.id === uid);
-  const att = S.data.att.filter((a) => a.user_id === uid && monthOf(a.day) === ym);
-  const m = computeMonth(ym, att, S.data.reqs.filter((q) => q.user_id === uid), joinDay(p));
-  const days = Object.keys(m.days).filter((s) => !['future', 'off', 'holiday'].includes(m.days[s])).sort().reverse();
+  const all = S.data.att.filter((a) => a.user_id === uid), att = all.filter((a) => monthOf(a.day) === ym);
+  const m = computeMonth(ym, all, S.data.reqs.filter((q) => q.user_id === uid), joinDay(p), lastDayOf(uid));
+  const days = Object.keys(m.days).filter((s) => !['future', 'off', 'holiday', 'sandwich'].includes(m.days[s])).sort().reverse();
   const md = openModal(`<div class="between"><h2 class="h2">${esc(p.name)}</h2><button class="btn ghost small" id="mx">Close</button></div>
     <p class="eyebrow">${monthLabel(ym)}</p>
     ${calendarHtml(ym, m.days)}
@@ -1390,17 +2133,19 @@ function mgrMore() {
   mount(`<main class="screen">
     <h1 class="title">More</h1>
     <div class="card tight"><div class="row">${ic('user')}<div class="col" style="gap:2px"><p style="font-weight:700">${esc(S.me.name)}</p><p class="tiny muted">${esc(S.me.email)} · Manager</p></div></div></div>
-    ${menu([['team', 'users', 'Team'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Rule Book'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password']])}
+    ${menu([['team', 'users', 'Team', (S.data.registrations || []).length ? `${S.data.registrations.length} new` : ''], ['payroll', 'wallet', 'Payroll'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Employee Handbook'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password']])}
+    ${notifyCard()}
     ${themeCard()}
     ${installCard()}
     <button class="btn danger" id="lo">Sign out</button>
     <p class="tiny muted" style="text-align:center">MLS Attendance ${esc(C.APP_VERSION || '')}</p>
   </main>${mgrTabs()}`);
-  bindTheme(mgrMore);
+  bindTheme(mgrMore); bindNotify(mgrMore);
   bind('#lo', 'click', () => sb.auth.signOut());
   bind('[data-go]', 'click', (e) => {
     const go = e.currentTarget.dataset.go;
     if (go === 'team') openPage(teamPage);
+    if (go === 'payroll') openPage(payrollPage);
     if (go === 'holidays') openPage(holidaysPage);
     if (go === 'rules') openPage(rulesEditPage);
     if (go === 'office') openPage(officePage);
@@ -1409,27 +2154,26 @@ function mgrMore() {
 }
 
 function teamPage() {
-  const emps = S.data.people.filter((p) => p.role === 'employee');
+  const today = todayStr();
+  const emps = (S.data.employees || []).slice().sort((x, y) => {
+    const lx = lastDayOf(x.id), ly = lastDayOf(y.id);
+    return ((lx && lx < today) - (ly && ly < today)) || x.name.localeCompare(y.name);
+  });
+  const regs = S.data.registrations || [];
+  const others = S.data.people.filter((p) => p.role === 'employee' && ['new', 'rejected'].includes(p.status));
   const faceOf = (id) => S.data.faces.find((f) => f.user_id === id);
-  const resOf = (id) => S.data.resign.find((r) => r.user_id === id && ['pending', 'accepted'].includes(r.status));
   mountPage(`${pageHead('Team')}
-    <div class="list">${emps.map((p) => { const f = faceOf(p.id), r = resOf(p.id); return `<div class="card tight">
-      <div class="row">${f ? `<img class="thumb" data-selfie="${esc(f.selfie_path)}" alt="">` : `<div class="thumb">${ic('user', 20)}</div>`}
-        <div class="col" style="gap:2px;flex:1;min-width:0"><p style="font-weight:600">${esc(p.name)}${p.active ? '' : ' <span class="pill red">Inactive</span>'}</p><p class="tiny muted">${esc(p.email)}${p.phone ? ` · ${esc(p.phone)}` : ''}</p>
-        <p class="tiny muted">Device: ${p.devices && p.devices.length ? 'registered' : 'not registered'} · Face: ${f ? f.status : 'not registered'}${r ? ` · Resignation ${r.status}${r.final_last_day ? ` (last day ${fmtLong(r.final_last_day)})` : ''}` : ''}</p></div></div>
-      <div class="grid2">${p.devices && p.devices.length ? `<button class="btn ghost small" data-reset="${p.id}">Reset device</button>` : '<span></span>'}${f ? `<button class="btn ghost small" data-rface="${p.id}">Reset face</button>` : '<span></span>'}</div></div>`; }).join('') || '<p class="small muted">No employees yet.</p>'}</div>
-    <p class="tiny muted">To add an employee, add them to the staff table and create their login in Supabase.</p>`);
+    ${regs.length ? `<p class="eyebrow">Awaiting approval</p><div class="list">${regs.map((p) => `<button class="item unread" data-reg="${p.id}"><div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.job_title || '')} · ${esc(p.email)}</p></div><span class="pill accent">Review</span></button>`).join('')}</div>` : ''}
+    <p class="eyebrow">Employees</p>
+    <div class="list">${emps.map((p) => { const f = faceOf(p.id), ld = lastDayOf(p.id); const left = ld && ld < today;
+      return `<button class="item" data-emp="${p.id}">${f ? `<img class="thumb" data-selfie="${esc(f.selfie_path)}" alt="">` : `<div class="thumb">${ic('user', 20)}</div>`}
+        <div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.job_title || '')}${p.joined_on ? ` · since ${fmtDate(p.joined_on, { month: 'short', year: 'numeric' })}` : ''}</p></div>
+        ${left ? `<span class="pill">Left</span>` : ld ? `<span class="pill red">Leaving</span>` : inProbation(p) ? '<span class="pill orange">Probation</span>' : ''}</button>`; }).join('') || '<p class="small muted">No employees yet.</p>'}</div>
+    ${others.length ? `<p class="eyebrow">Registration not completed</p><div class="list">${others.map((p) => `<div class="item"><div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.email)} · ${p.status === 'rejected' ? 'sent back for changes' : 'has not submitted the form yet'}</p></div></div>`).join('')}</div>` : ''}
+    <div class="card tight"><p class="small soft"><b>Adding a new employee:</b> ask them to install the app and tap “Continue with Google”. They fill in their details and appear here for your approval.</p></div>`);
   fillSelfies();
-  bind('[data-reset]', 'click', async (e) => {
-    const { error } = await sb.rpc('reset_device', { p_user: e.currentTarget.dataset.reset });
-    if (error) return toast(errMsg(error), true);
-    toast('Device reset. The employee can now sign in on a new device.'); await refresh(); openPage(teamPage);
-  });
-  bind('[data-rface]', 'click', async (e) => {
-    const { error } = await sb.rpc('reset_face', { p_user: e.currentTarget.dataset.rface });
-    if (error) return toast(errMsg(error), true);
-    toast('Face registration reset. The employee will be asked for a new photo.'); await refresh(); openPage(teamPage);
-  });
+  bind('[data-emp]', 'click', (e) => { const id = e.currentTarget.dataset.emp; openPage(() => employeePage(id)); });
+  bind('[data-reg]', 'click', (e) => reviewRegistration(S.data.people.find((x) => x.id === e.currentTarget.dataset.reg)));
 }
 
 function holidaysPage() {
@@ -1459,11 +2203,11 @@ function holidaysPage() {
 }
 
 async function rulesEditPage() {
-  mountPage(`${pageHead('Rule Book')}<div class="center"><div class="spinner"></div></div>`);
+  mountPage(`${pageHead('Employee Handbook')}<div class="center"><div class="spinner"></div></div>`);
   let rules = [];
   try { rules = await loadRules(); } catch (e) { toast(errMsg(e), true); }
   if (!S.page) return;
-  mountPage(`${pageHead('Rule Book')}
+  mountPage(`${pageHead('Employee Handbook')}
     <p class="small muted">Version ${S.settings.rules_version}. Edits are visible immediately. Tap “Publish update” when employees should review and accept the rules again.</p>
     ${rules.map((r, i) => `<div class="card rule"><div class="between"><h3>${i + 1}. ${esc(r.title)}</h3>
       <div class="row" style="gap:6px"><button class="btn ghost icon" data-up="${r.id}" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost icon" data-edit="${r.id}" aria-label="Edit">${ic('edit', 18)}</button></div></div>
@@ -1501,7 +2245,7 @@ async function rulesEditPage() {
     rulesEditPage();
   });
   bind('#pub', 'click', () => {
-    const m = openModal(`<h2 class="h2">Publish rule book update?</h2><p class="soft small">All employees will be notified and asked to review and accept the rules again before their next check-in.</p>
+    const m = openModal(`<h2 class="h2">Publish handbook update?</h2><p class="soft small">All employees will be notified and asked to review and accept the handbook again before their next check-in.</p>
       <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn primary" id="ok">Publish</button></div>`);
     bind('#mx', 'click', closeModal, m);
     bind('#ok', 'click', async () => {

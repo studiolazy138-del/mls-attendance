@@ -120,7 +120,8 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .camera video,.camera img{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
 .camera .oval{position:absolute;left:50%;top:46%;width:58%;height:62%;transform:translate(-50%,-50%);border:2px dashed var(--accent);border-radius:50%;pointer-events:none}
 .camera .status{position:absolute;left:12px;right:12px;bottom:12px;text-align:center;font-size:13px;font-weight:600;color:#fff;background:rgba(0,0,0,.55);padding:8px 10px;border-radius:10px}
-.shutter{width:78px;height:78px;border-radius:50%;border:4px solid var(--text);background:var(--accent);margin:0 auto;cursor:pointer}
+.shutter{display:block;width:78px;height:78px;border-radius:50%;border:4px solid var(--text);background:var(--accent);margin:4px auto 0;cursor:pointer;box-shadow:0 0 0 6px var(--accent-bg)}
+#cact{display:flex;flex-direction:column;align-items:stretch;gap:10px}
 .shutter:disabled{opacity:.4}
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:92vw;background:var(--text);color:var(--bg);padding:12px 16px;border-radius:12px;font-size:14px;font-weight:600;z-index:40;box-shadow:var(--shadow)}
 .toast.err{background:var(--red);color:#fff}
@@ -143,3 +144,59 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .seg button.on{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.15)}
 .tutorial{display:flex;gap:14px;align-items:flex-start}
 .tutorial .n{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}
+
+/* v3 */
+.btn.google{background:#fff;color:#1f1f1f;border:1px solid #dadce0;gap:10px;font-weight:600}
+[data-theme="dark"] .btn.google{border-color:#fff}
+.cal .d.sandwich{outline:1px dashed var(--red);outline-offset:-3px;color:var(--red)}
+.fest-card{border-color:var(--accent);background:linear-gradient(135deg,var(--accent-bg),transparent)}
+.fest-emoji{font-size:30px;line-height:1}
+.fest-fx{position:fixed;inset:0;pointer-events:none;z-index:40;overflow:hidden}
+.fest-fx .strip{position:absolute;left:0;right:0;top:0;height:3px;background:var(--accent)}
+.fest-fx b{position:absolute;top:-20px;display:block;width:7px;height:7px;border-radius:50%;opacity:0;animation:fest-fall 11s linear infinite}
+.fest-fx b:nth-of-type(1){left:4%;animation-delay:0s;animation-duration:12s}
+.fest-fx b:nth-of-type(2){left:10%;animation-delay:3s;animation-duration:9s}
+.fest-fx b:nth-of-type(3){left:16%;animation-delay:6s;animation-duration:13s}
+.fest-fx b:nth-of-type(4){left:22%;animation-delay:1.5s;animation-duration:10s}
+.fest-fx b:nth-of-type(5){left:28%;animation-delay:8s;animation-duration:12s}
+.fest-fx b:nth-of-type(6){left:34%;animation-delay:4.5s;animation-duration:11s}
+.fest-fx b:nth-of-type(7){left:40%;animation-delay:2s;animation-duration:14s}
+.fest-fx b:nth-of-type(8){left:46%;animation-delay:7s;animation-duration:10s}
+.fest-fx b:nth-of-type(9){left:52%;animation-delay:0.8s;animation-duration:12s}
+.fest-fx b:nth-of-type(10){left:58%;animation-delay:5.5s;animation-duration:9s}
+.fest-fx b:nth-of-type(11){left:64%;animation-delay:9s;animation-duration:13s}
+.fest-fx b:nth-of-type(12){left:70%;animation-delay:2.7s;animation-duration:11s}
+.fest-fx b:nth-of-type(13){left:76%;animation-delay:6.6s;animation-duration:12s}
+.fest-fx b:nth-of-type(14){left:82%;animation-delay:1s;animation-duration:10s}
+.fest-fx b:nth-of-type(15){left:88%;animation-delay:4s;animation-duration:14s}
+.fest-fx b:nth-of-type(16){left:94%;animation-delay:7.5s;animation-duration:11s}
+.fest-fx b:nth-of-type(17){left:31%;animation-delay:10s;animation-duration:12s}
+.fest-fx b:nth-of-type(18){left:67%;animation-delay:11s;animation-duration:10s}
+@keyframes fest-fall{0%{transform:translate(0,0);opacity:0}10%{opacity:.85}50%{transform:translate(18px,50vh)}90%{opacity:.7}100%{transform:translate(-10px,105vh);opacity:0}}
+@keyframes fest-rise{0%{transform:translateY(0) scale(.6);opacity:0}20%{opacity:.9}100%{transform:translateY(-70vh) scale(1);opacity:0}}
+@keyframes fest-twinkle{0%,100%{opacity:0;transform:scale(.5)}50%{opacity:.9;transform:scale(1.2)}}
+/* Christmas: soft snow */
+body[data-fest="christmas"] .fest-fx .strip{background:repeating-linear-gradient(90deg,#c62828 0 14px,#fff 14px 20px,#2e7d32 20px 34px,#fff 34px 40px)}
+body[data-fest="christmas"] .fest-fx b{background:#fff;box-shadow:0 0 6px rgba(255,255,255,.8)}
+[data-theme="light"] body[data-fest="christmas"] .fest-fx b{background:#b7c9e2;box-shadow:none}
+/* New Year: confetti */
+body[data-fest="newyear"] .fest-fx .strip{background:linear-gradient(90deg,#E9B44C,#ff5e8a,#6aa2ff,#4cd3a5,#E9B44C)}
+body[data-fest="newyear"] .fest-fx b{border-radius:1px;width:6px;height:10px}
+body[data-fest="newyear"] .fest-fx b:nth-of-type(3n){background:#E9B44C} body[data-fest="newyear"] .fest-fx b:nth-of-type(3n+1){background:#ff5e8a} body[data-fest="newyear"] .fest-fx b:nth-of-type(3n+2){background:#6aa2ff}
+/* Republic / Independence / Gandhi Jayanti: tricolour */
+body[data-fest="tricolour"] .fest-fx .strip{height:4px;background:linear-gradient(90deg,#FF9933 0 33.3%,#ffffff 33.3% 66.6%,#138808 66.6%)}
+body[data-fest="tricolour"] .fest-fx b{width:6px;height:6px}
+body[data-fest="tricolour"] .fest-fx b:nth-of-type(3n){background:#FF9933} body[data-fest="tricolour"] .fest-fx b:nth-of-type(3n+1){background:#138808} body[data-fest="tricolour"] .fest-fx b:nth-of-type(3n+2){background:#8fb3ff}
+/* Holi: colours */
+body[data-fest="holi"] .fest-fx .strip{height:4px;background:linear-gradient(90deg,#ff3d7f,#ffb300,#2ecc71,#2f80ed,#9b51e0)}
+body[data-fest="holi"] .fest-fx b{width:12px;height:12px;filter:blur(1px)}
+body[data-fest="holi"] .fest-fx b:nth-of-type(5n){background:#ff3d7f} body[data-fest="holi"] .fest-fx b:nth-of-type(5n+1){background:#ffb300} body[data-fest="holi"] .fest-fx b:nth-of-type(5n+2){background:#2ecc71} body[data-fest="holi"] .fest-fx b:nth-of-type(5n+3){background:#2f80ed} body[data-fest="holi"] .fest-fx b:nth-of-type(5n+4){background:#9b51e0}
+/* Diwali: rising golden sparks */
+body[data-fest="diwali"] .fest-fx .strip{height:4px;background:linear-gradient(90deg,#ff8f00,#ffd54f,#ff8f00)}
+body[data-fest="diwali"] .fest-fx b{top:auto;bottom:-10px;width:5px;height:5px;background:#ffc94d;box-shadow:0 0 10px 3px rgba(255,170,0,.6);animation-name:fest-rise}
+/* Raksha Bandhan & Dussehra: marigold petals */
+body[data-fest="rakhi"] .fest-fx .strip,body[data-fest="dussehra"] .fest-fx .strip{height:4px;background:linear-gradient(90deg,#ff8f00,#d81b60,#ff8f00)}
+body[data-fest="rakhi"] .fest-fx b,body[data-fest="dussehra"] .fest-fx b{width:9px;height:6px;border-radius:60% 0;background:#ff9800}
+body[data-fest="rakhi"] .fest-fx b:nth-of-type(2n),body[data-fest="dussehra"] .fest-fx b:nth-of-type(2n){background:#ffc107}
+@media (prefers-reduced-motion: reduce){.fest-fx b{display:none}}
+.cal .d.sandwich{opacity:1}
