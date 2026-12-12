@@ -61,7 +61,12 @@ function greeting() { const h = istParts(nowMs()).hh; return h < 12 ? 'Good morn
 const firstName = (n) => String(n || '').split(' ')[0];
 const isBirthday = (dob, day) => dob && dob.slice(5) === day.slice(5);
 const joinDay = (p) => (p && p.joined_on ? p.joined_on : p && p.created_at ? new Date(p.created_at).toLocaleDateString('en-CA', { timeZone: TZ }) : null);
-const lastDayOf = (uid) => { const r = (S.data.resign || []).find((x) => x.user_id === uid && x.status === 'accepted'); return r ? r.final_last_day : null; };
+const lastDayOf = (uid) => {
+  const r = (S.data.resign || []).find((x) => x.user_id === uid && x.status === 'accepted');
+  const p = (S.data.people || []).find((x) => x.id === uid);
+  const ld = r ? r.final_last_day : null, rm = p && p.removed_on ? p.removed_on : null;
+  return ld && rm ? (ld < rm ? ld : rm) : (ld || rm || null);
+};
 const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
 const fmtN = (n) => { const v = Math.round((Number(n) || 0) * 10) / 10; return String(v); };
 const maskAcc = (a) => (a ? 'XXXX' + String(a).slice(-4) : '—');
@@ -2183,8 +2188,19 @@ async function employeePage(uid) {
         <div class="grid2">${p.devices && p.devices.length ? `<button class="btn ghost small" id="rdev">Reset device</button>` : '<span></span>'}${f ? `<button class="btn ghost small" id="rface">Reset face</button>` : '<span></span>'}</div></div>
       ${r && r.status === 'accepted' ? exitCard(r) : ''}
       <p class="eyebrow">Payslips</p>
-      <div class="list">${(slips || []).map((x) => `<div class="item"><div class="grow"><p class="name">${monthLabel(x.month.slice(0, 7))}</p><p class="tiny muted">${inr(x.net)} · paid ${fmtDate(x.paid_on)} · ${esc(x.pay_mode)}</p></div><button class="btn ghost small" data-slip="${x.id}">${ic('down', 16)}PDF</button></div>`).join('') || '<p class="small muted">No payslips yet.</p>'}</div>`);
+      <div class="list">${(slips || []).map((x) => `<div class="item"><div class="grow"><p class="name">${monthLabel(x.month.slice(0, 7))}</p><p class="tiny muted">${inr(x.net)} · paid ${fmtDate(x.paid_on)} · ${esc(x.pay_mode)}</p></div><button class="btn ghost small" data-slip="${x.id}">${ic('down', 16)}PDF</button></div>`).join('') || '<p class="small muted">No payslips yet.</p>'}</div>
+      ${p.removed_on
+        ? `<div class="card bad"><p class="small"><b>Removed from the team.</b> Last working day: ${fmtLong(p.removed_on)}.${p.removed_reason ? ` Reason: ${esc(p.removed_reason)}.` : ''} This person cannot use the app. Their records are kept.</p></div>
+           <button class="btn ghost" id="restore">Restore to team</button>`
+        : `<button class="btn danger" id="remove">Remove from team</button>`}`);
     bind('#back', 'click', () => openPage(teamPage));
+    bind('#remove', 'click', () => removeEmployee(p));
+    bind('#restore', 'click', async (e) => {
+      e.currentTarget.disabled = true;
+      const { error } = await sb.rpc('restore_employee', { p_user: uid });
+      if (error) { toast(errMsg(error), true); e.currentTarget.disabled = false; return; }
+      toast(`${firstName(p.name)} has been restored. They can sign in again.`); await refresh(); openPage(() => employeePage(uid));
+    });
     bind('#showacc', 'click', () => { show = !show; draw(); });
     bind('#edit', 'click', () => editEmployee(p));
     bind('#recleave', 'click', () => recordLeave(p));
@@ -2219,6 +2235,20 @@ function exitCard(r) {
     <label class="check"><input type="checkbox" id="h_access"> All passwords and access handed over or removed</label>
     <label class="check"><input type="checkbox" id="h_equip"> All studio equipment returned</label>
     ${ready ? '<button class="btn primary" id="rel" disabled>Release experience letter</button>' : `<p class="tiny muted">The experience letter can be released from ${fmtLong(r.final_last_day)}.</p>`}</div>`;
+}
+function removeEmployee(p) {
+  const m = openModal(`<h2 class="h2">Remove ${esc(p.name)}?</h2>
+    <p class="small soft">They will be signed out and will no longer be able to use the app. Their attendance, leave and payslip records are kept, and they still appear in reports and payroll up to their last working day. You can restore them later.</p>
+    <div class="field"><label for="rm_d">Last working day</label><input id="rm_d" type="date" value="${todayStr()}"></div>
+    <div class="field"><label for="rm_r">Reason (optional)</label><input id="rm_r" placeholder="e.g. Contract ended"></div>
+    <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn danger" id="rm_go">Remove</button></div>`);
+  bind('#mx', 'click', closeModal, m);
+  bind('#rm_go', 'click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const { error } = await sb.rpc('remove_employee', { p_user: p.id, p_last_day: val('rm_d') || null, p_reason: val('rm_r').trim() });
+    if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+    closeModal(); toast(`${firstName(p.name)} has been removed from the team.`); await refresh(); openPage(teamPage);
+  }, m);
 }
 // leave that was approved outside the app (e.g. before the app started)
 function recordLeave(p) {
@@ -2427,6 +2457,8 @@ function teamPage() {
     const lx = lastDayOf(x.id), ly = lastDayOf(y.id);
     return ((lx && lx < today) - (ly && ly < today)) || x.name.localeCompare(y.name);
   });
+  const removed = emps.filter((p) => p.removed_on);
+  emps.splice(0, emps.length, ...emps.filter((p) => !p.removed_on));
   const regs = S.data.registrations || [];
   const others = S.data.people.filter((p) => p.role === 'employee' && ['new', 'rejected'].includes(p.status));
   const faceOf = (id) => S.data.faces.find((f) => f.user_id === id);
@@ -2437,6 +2469,7 @@ function teamPage() {
       return `<button class="item" data-emp="${p.id}">${f ? `<img class="thumb" data-selfie="${esc(f.selfie_path)}" alt="">` : `<div class="thumb">${ic('user', 20)}</div>`}
         <div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.job_title || '')}${p.joined_on ? ` · since ${fmtDate(p.joined_on, { month: 'short', year: 'numeric' })}` : ''}</p></div>
         ${left ? `<span class="pill">Left</span>` : ld ? `<span class="pill red">Leaving</span>` : inProbation(p) ? '<span class="pill orange">Probation</span>' : ''}</button>`; }).join('') || '<p class="small muted">No employees yet.</p>'}</div>
+    ${removed.length ? `<p class="eyebrow">Removed</p><div class="list">${removed.map((p) => `<button class="item" data-emp="${p.id}"><div class="thumb">${ic('user', 20)}</div><div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.job_title || '')} · last day ${fmtDate(p.removed_on)}</p></div><span class="pill">Removed</span></button>`).join('')}</div>` : ''}
     ${others.length ? `<p class="eyebrow">Registration not completed</p><div class="list">${others.map((p) => `<div class="item"><div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.email)} · ${p.status === 'rejected' ? 'sent back for changes' : 'has not submitted the form yet'}</p></div></div>`).join('')}</div>` : ''}
     <div class="card tight"><p class="small soft"><b>Adding a new employee:</b> ask them to install the app and tap “Continue with Google”. They fill in their details and appear here for your approval.</p></div>`);
   fillSelfies();
