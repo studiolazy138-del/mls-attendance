@@ -158,7 +158,7 @@ const ERR = {
   BANK_REQUIRED: 'Please enter the account holder name and bank name.',
   ACCOUNT_INVALID: 'Please enter a valid bank account number (digits only).',
   IFSC_INVALID: 'Please enter a valid IFSC code (for example HDFC0001234).',
-  UPI_INVALID: 'Please enter a valid UPI ID (for example name@okhdfc).',
+  UPI_INVALID: 'Please enter your UPI ID (for example name@okhdfc) or the 10-digit mobile number linked to UPI.',
   PROFILE_INVALID: 'Some details are not valid. Please check the form.',
   PROBATION_INVALID: 'Probation cannot end before the joining date.',
   CHANGE_PENDING: 'You already have a change request awaiting approval.',
@@ -171,6 +171,7 @@ const ERR = {
   HANDOVER_INCOMPLETE: 'Please confirm all handover items first.',
   DATE_REQUIRED: 'Please choose a date.',
   BAD_VALUE: 'Please check the values.',
+  BAD_DATES: 'Please check the dates.',
   NOT_FOUND: 'This item could not be found.'
 };
 function errMsg(e) {
@@ -253,6 +254,12 @@ function loadFace() {
           fa.nets.faceLandmark68Net.loadFromUri(FACE_MODELS),
           fa.nets.faceRecognitionNet.loadFromUri(FACE_MODELS)
         ]);
+        // warm-up: the first run compiles the phone's GPU code and is slow, so do it before the user taps
+        try {
+          const c = document.createElement('canvas'); c.width = c.height = 160; c.getContext('2d').fillRect(0, 0, 160, 160);
+          await fa.detectAllFaces(c, new fa.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 })).withFaceLandmarks();
+          await fa.nets.faceRecognitionNet.computeFaceDescriptor(c);
+        } catch (_) { /* warm-up is best effort */ }
         resolve(fa);
       } catch (e) { faceReady = null; reject(e); }
     };
@@ -273,6 +280,24 @@ async function readFace(canvas) {
   if (f.detection.box.width < canvas.width * 0.22) return { error: 'TOO_SMALL' };
   if (f.detection.score < 0.7) return { error: 'UNCLEAR' };
   return { descriptor: Array.from(f.descriptor).map((x) => Math.round(x * 1e6) / 1e6) };
+}
+// one tap = up to 3 frames; the first frames after the camera opens are often dark while exposure settles
+async function captureFace(video) {
+  let last = null;
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 450));
+    const cv = grab(video);
+    const f = await readFace(cv).catch((e) => ({ error: e.message }));
+    if (!f.error) return { cv, face: f };
+    last = { cv, error: f.error };
+    if (!FACE_HINT[f.error]) break; // a real error (e.g. library failed), not a framing problem
+  }
+  return last;
+}
+function shutterState(state, text) {
+  const b = document.getElementById('snap'), h = document.getElementById('shint');
+  if (b) { b.disabled = state !== 'ready'; b.classList.toggle('busy', state === 'busy'); }
+  if (h && text != null) h.textContent = text;
 }
 const FACE_HINT = {
   FACE_NOT_FOUND: 'No face detected. Make sure your face is clearly visible and uncovered.',
@@ -371,7 +396,7 @@ async function start() {
     S.tab = isManager() ? 'today' : 'home'; S.page = null;
     if (!S.visBound) {
       S.visBound = true;
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.me && !$modal.innerHTML && !S.onboarding) refresh(); });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.me && !$modal.innerHTML && !S.onboarding && !S.touring) refresh(); });
     }
     if (needsOnboarding()) return onboarding();
     syncPush();
@@ -398,7 +423,7 @@ function render() {
   const views = isManager()
     ? { today: mgrToday, approvals: mgrApprovals, report: mgrReport, notices: noticesView, more: mgrMore }
     : { home: empHome, requests: empRequests, history: empHistory, notices: noticesView, more: empMore };
-  (views[S.tab] || Object.values(views)[0])();
+  return (views[S.tab] || Object.values(views)[0])();
 }
 function openPage(renderFn) { S.page = { render: renderFn }; window.scrollTo(0, 0); renderFn(); }
 function closePage() { S.page = null; window.scrollTo(0, 0); render(); }
@@ -480,7 +505,7 @@ function registrationForm() {
       <div class="field"><label for="f_acc">Account number</label><input id="f_acc" inputmode="numeric" autocomplete="off" value="${v('bank_account')}"></div>
       <div class="field"><label for="f_acc2">Confirm account number</label><input id="f_acc2" inputmode="numeric" autocomplete="off" value="${v('bank_account')}"></div>
       <div class="field"><label for="f_ifsc">IFSC code</label><input id="f_ifsc" autocapitalize="characters" maxlength="11" placeholder="e.g. HDFC0001234" value="${v('bank_ifsc')}"></div>
-      <div class="field"><label for="f_upi">UPI ID (optional)</label><input id="f_upi" autocapitalize="none" placeholder="e.g. name@okhdfc" value="${v('upi_id')}"></div></div>
+      <div class="field"><label for="f_upi">UPI ID or UPI number</label><input id="f_upi" autocapitalize="none" placeholder="e.g. name@okhdfc or 98XXXXXXXX" value="${v('upi_id')}"></div></div>
     <label class="check"><input type="checkbox" id="f_ok"> I confirm that these details are correct. Salary will be paid to this account.</label>
     <button class="btn primary" id="f_go" disabled>${editing ? 'Save changes' : 'Submit for approval'}</button>
     ${editing ? '<button class="btn ghost" id="f_cancel">Cancel</button>' : ''}
@@ -491,6 +516,7 @@ function registrationForm() {
   bind('#f_go', 'click', async (e) => {
     const b = e.currentTarget;
     if (val('f_acc').replace(/\s/g, '') !== val('f_acc2').replace(/\s/g, '')) return toast('Account numbers do not match.', true);
+    if (!upiOk(val('f_upi'))) return toast(ERR.UPI_INVALID, true);
     const data = { name: val('f_name').trim(), phone: val('f_phone').trim(), dob: val('f_dob') || null, job_title: val('f_job').trim(), joined_on: val('f_join') || null,
       salary: val('f_sal') || null, bank_holder: val('f_holder').trim(), bank_name: val('f_bank').trim(), bank_account: val('f_acc').trim(), bank_ifsc: val('f_ifsc').trim(), upi_id: val('f_upi').trim() };
     b.disabled = true; b.textContent = 'Submitting…';
@@ -525,9 +551,15 @@ function renderBlocked(msg) {
 
 /* ================= onboarding ================= */
 const onboardKey = () => `mls_onboarded_${S.me.id}_${deviceId()}`;
+// the handbook is shown from tracking_start (15 Dec), not during setup on 14 Dec
+function rulesDue() {
+  if (isManager() || S.state.rules_accepted) return false;
+  const ts = S.settings && S.settings.tracking_start;
+  return !ts || todayStr() >= ts;
+}
 function needsOnboarding() {
   if (!localStorage.getItem(onboardKey())) return true;
-  if (!isManager() && !S.state.rules_accepted) return true;
+  if (rulesDue()) return true;
   if (!isManager() && ['none', 'rejected'].includes(S.state.face_status)) return true;
   return false;
 }
@@ -545,8 +577,8 @@ async function onboarding() {
   const mgr = isManager();
   const firstTime = !localStorage.getItem(onboardKey());
   const steps = [];
-  if (firstTime) steps.push('welcome', 'permissions', 'tutorial');
-  if (!mgr && !S.state.rules_accepted) steps.push('rules');
+  if (firstTime) steps.push('welcome', 'permissions');
+  if (rulesDue()) steps.push('rules');
   if (!mgr && ['none', 'rejected'].includes(S.state.face_status)) steps.push('face');
   let i = 0;
   const bar = () => steps.length > 1 ? `<div class="steps">${steps.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>` : '';
@@ -563,7 +595,7 @@ async function onboarding() {
         <div style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px">
           <img class="logo" src="icons/logo-white.png" alt="">
           <h1 class="title">Welcome, ${esc(firstName(S.me.name))}</h1>
-          <p class="soft">${mgr ? 'Let’s set up this device. It only takes a minute.' : 'Let’s set up this device. You will allow a few permissions, see how the app works, read the office rules and register your face for check-in.'}</p>
+          <p class="soft">${mgr ? 'This device will now be set up. It takes about a minute.' : 'This device will now be set up. You will grant the required permissions and register your face for check-in, followed by a short tour of the app.'}</p>
         </div>
         <button class="btn primary" id="go">Get started</button></main>`;
       bind('#go', 'click', next);
@@ -624,20 +656,21 @@ async function onboarding() {
       $app.innerHTML = `<main class="screen plain"><div class="center"><div class="spinner"></div></div></main>`;
       let rules = [];
       try { rules = await loadRules(); } catch (e) { toast(errMsg(e), true); }
+      const rs = S.settings && S.settings.rules_start;
       $app.innerHTML = `<main class="screen plain">${bar()}
-        <h1 class="title">Employee Handbook</h1>
-        <p class="soft small">Please read the Mr Lazy Studio Employee Handbook carefully. You need to accept it to use the app.</p>
+        <h1 class="title">Office rules</h1>
+        ${rs ? `<div class="card warn"><p class="eyebrow c-accent">Important</p><p class="small">The following office rules of Mr Lazy Studio take effect from <b>${fmtLong(rs)}</b>. Until then, attendance is recorded on a trial basis without late marks or deductions.</p></div>` : ''}
+        <p class="soft small">Please read the Mr Lazy Studio Employee Handbook carefully. Your acceptance is required to continue.</p>
         ${rulesHtml(rules)}
         <div class="card">
-          <label class="check"><input type="checkbox" id="ack"> I have received and read the Mr Lazy Studio Employee Handbook – 2027 Edition and agree to follow it. I understand that applicable law and my written employment terms prevail where they provide a greater entitlement.</label>
-          <div class="field"><label for="nm">Type your full name to sign</label><input id="nm" autocomplete="name" placeholder="${esc(S.me.name)}"></div>
+          <label class="check"><input type="checkbox" id="ack"> I have read the Mr Lazy Studio Employee Handbook – 2027 Edition and agree to follow it${rs ? ` from ${fmtLong(rs)}` : ''}. I understand that applicable law and my written employment terms prevail where they provide a greater entitlement.</label>
           <button class="btn primary" id="go" disabled>Accept and continue</button>
         </div></main>`;
-      const check = () => { document.getElementById('go').disabled = !(document.getElementById('ack').checked && val('nm').trim().length >= 3); };
-      bind('#ack', 'change', check); bind('#nm', 'input', check);
+      const check = () => { document.getElementById('go').disabled = !document.getElementById('ack').checked; };
+      bind('#ack', 'change', check);
       bind('#go', 'click', async (e) => {
         e.currentTarget.disabled = true;
-        const { error } = await sb.rpc('accept_rules', { p_version: S.state.rules_version, p_device: deviceId(), p_name: val('nm').trim() });
+        const { error } = await sb.rpc('accept_rules', { p_version: S.state.rules_version, p_device: deviceId(), p_name: S.me.name || S.me.email });
         if (error) { toast(errMsg(error), true); if (errCode(error) === 'RULES_CHANGED') return start(); e.currentTarget.disabled = false; return; }
         S.state.rules_accepted = true; next();
       });
@@ -664,16 +697,17 @@ function faceEnrol(done, header = '') {
     <p class="soft small">This photo is used to verify your face at every check-in. The manager will approve it.</p>
     <div class="card tight"><p class="small soft">• Face the camera directly in good light<br>• Remove mask, cap and sunglasses<br>• Keep your whole face inside the oval</p></div>
     <div class="camera" id="cbox"><video id="vid" playsinline autoplay muted></video><div class="oval"></div><p class="status" id="cst">Starting camera…</p></div>
-    <div id="cact"><button class="shutter" id="snap" aria-label="Take photo" disabled></button></div></main>`;
+    <div id="cact"><button class="shutter" id="snap" aria-label="Take photo" disabled></button><p class="tiny muted shint" id="shint">Getting the camera ready…</p></div></main>`;
   const setSt = (t) => { const el = document.getElementById('cst'); if (el) el.textContent = t; };
-  startCamera(document.getElementById('vid')).then((s) => { stream = s; setSt('Loading face verification…'); return loadFace(); })
-    .then(() => { setSt('Ready'); const b = document.getElementById('snap'); if (b) b.disabled = false; })
-    .catch((e) => setSt(e && e.name === 'NotAllowedError' ? 'Camera permission is required.' : errMsg(e)));
+  startCamera(document.getElementById('vid')).then((s) => { stream = s; setSt('Loading face verification…'); shutterState('wait', 'Loading face check… (first time can take a minute)'); return loadFace(); })
+    .then(() => { setSt('Ready'); shutterState('ready', 'Tap the button to take your photo'); })
+    .catch((e) => { const m = e && e.name === 'NotAllowedError' ? 'Camera permission is required.' : errMsg(e); setSt(m); shutterState('wait', m); });
   bind('#snap', 'click', async () => {
-    const v = document.getElementById('vid'); if (!v || !v.videoWidth) return;
-    const cv = grab(v); setSt('Checking your face…');
-    const f = await readFace(cv).catch((e) => ({ error: e.message }));
-    if (f.error) { setSt(FACE_HINT[f.error] || errMsg(f.error)); return; }
+    const v = document.getElementById('vid'); if (!v || !v.videoWidth) return toast('Camera is still starting. Please wait a moment.');
+    shutterState('busy', 'Checking your face…'); setSt('Checking your face…');
+    const res = await captureFace(v);
+    if (res.error) { const m = FACE_HINT[res.error] || errMsg(res.error); setSt(m); toast(m, true); shutterState('ready', 'Tap the button to try again'); return; }
+    const cv = res.cv, f = res.face;
     stop();
     document.getElementById('cbox').innerHTML = `<img alt="Your photo" src="${cv.toDataURL('image/jpeg', 0.8)}" style="transform:scaleX(-1)">`;
     document.getElementById('cact').innerHTML = `<div class="grid2"><button class="btn ghost" id="retake">Retake</button><button class="btn primary" id="send">Submit</button></div>`;
@@ -699,7 +733,12 @@ const LEAVE_KINDS = ['leave', 'half_day_leave', 'emergency_leave'];
 // since/until: employment start / last working day.
 function computeMonth(ym, att, reqs, since, until) {
   const st = S.settings, today = todayStr(), nm = nowMin();
-  const r = { working: 0, present: 0, on_time: 0, late: 0, half: 0, paid: 0, unpaid: 0, absent: 0, earlyNoInfo: 0, sandwich: 0, notEmployed: 0, halfLeave: 0, days: {} };
+  const r = { working: 0, present: 0, on_time: 0, late: 0, half: 0, paid: 0, unpaid: 0, absent: 0, earlyNoInfo: 0, sandwich: 0, notEmployed: 0, halfLeave: 0,
+    pre: 0, lateRules: 0, trialAbsent: 0, trialHalf: 0, days: {} };
+  // trial: days before rules_start are recorded but carry no penalty; days before tracking_start were not tracked in the app
+  const rulesStart = st.rules_start || '', trackStart = st.tracking_start || '';
+  const trialDay = (s) => !!rulesStart && s < rulesStart;
+  r.trial = trialDay(`${ym}-01`);
   const leave = {};
   reqs.filter((q) => LEAVE_KINDS.includes(q.kind) && q.status === 'approved').forEach((q) => {
     if (q.kind === 'half_day_leave') { leave[q.start_date] = { half: q.half, paid: Number(q.paid_days) > 0 }; return; }
@@ -725,21 +764,24 @@ function computeMonth(ym, att, reqs, since, until) {
     if (!employed(s)) { if (isWorking(s)) r.notEmployed++; r.days[s] = 'off'; continue; }
     if (!isWorking(s)) {
       if (holidayOn(s)) { r.days[s] = 'holiday'; continue; }
-      if (awayAllDay(addDays(s, -1)) || awayAllDay(addDays(s, 1))) { r.sandwich++; r.days[s] = 'sandwich'; } else r.days[s] = 'off';
+      if (!trialDay(s) && (awayAllDay(addDays(s, -1)) || awayAllDay(addDays(s, 1)))) { r.sandwich++; r.days[s] = 'sandwich'; } else r.days[s] = 'off';
       continue;
     }
     r.working++;
     const a = am[s], lv = leave[s];
     if (a && a.status) {
-      r.present++; r[a.status === 'half_day' ? 'half' : a.status]++;
+      r.present++;
+      if (a.status === 'half_day') r[trialDay(s) ? 'trialHalf' : 'half']++; else r[a.status]++;
+      if (a.status === 'late' && !trialDay(s)) r.lateRules++;
       if (a.early_leave && !a.informed) r.earlyNoInfo++;
       r.days[s] = a.status;
       if (lv && lv.half) { r.halfLeave++; if (lv.paid) r.paid += 0.5; else r.unpaid += 0.5; }
     } else if (lv && lv.full) { r.paid += lv.paid; r.unpaid += 1 - lv.paid; r.days[s] = 'leave'; }
-    else if (s < today || nm > tmin(st.end_time)) { r.absent++; r.days[s] = 'absent'; }
+    else if (trackStart && s < trackStart) { r.present++; r.pre++; r.days[s] = 'pre'; }
+    else if (s < today || nm > tmin(st.end_time)) { r[trialDay(s) ? 'trialAbsent' : 'absent']++; r.days[s] = 'absent'; }
     else r.days[s] = 'pending';
   }
-  r.latePenalty = Math.floor(r.late / st.lates_per_halfday);
+  r.latePenalty = Math.floor(r.lateRules / st.lates_per_halfday);
   r.halfTotal = r.half + r.latePenalty;
   r.cutDays = Math.round((r.absent + r.unpaid + r.sandwich + 0.5 * r.halfTotal) * 10) / 10;
   r.payCutDays = Math.round((r.cutDays + r.notEmployed) * 10) / 10;
@@ -750,7 +792,7 @@ function paidLeftIn(ym, reqs, startDay) {
   const used = reqs.filter((q) => ['leave', 'half_day_leave'].includes(q.kind) && ['pending', 'approved'].includes(q.status) && monthOf(q.start_date) === ym).reduce((a, q) => a + Number(q.paid_days), 0);
   return Math.max(0, S.settings.paid_leaves_per_month - used);
 }
-const summaryJson = (m) => ({ working: m.working, present: m.present, on_time: m.on_time, late: m.late, half_days: m.halfTotal, paid_leave: m.paid, unpaid_leave: m.unpaid, absent: m.absent, sandwich_days: m.sandwich, not_employed_days: m.notEmployed, early_not_informed: m.earlyNoInfo, deduction_days: m.cutDays, salary_deduction_days: m.payCutDays });
+const summaryJson = (m) => ({ working: m.working, present: m.present, on_time: m.on_time, late: m.late, half_days: m.halfTotal, paid_leave: m.paid, unpaid_leave: m.unpaid, absent: m.absent, sandwich_days: m.sandwich, not_employed_days: m.notEmployed, early_not_informed: m.earlyNoInfo, deduction_days: m.cutDays, salary_deduction_days: m.payCutDays, trial: !!m.trial, pre_app_days: m.pre });
 function salaryCalc(salary, payCutDays) {
   const div = S.settings.salary_divisor || 26, s = Number(salary) || 0;
   const perDay = Math.round((s / div) * 100) / 100;
@@ -924,7 +966,7 @@ async function loadEmployee() {
   if (S.state && !S.state.allowed) { start(); throw new Error('BLOCKED'); }
   if (S.state.device === 'mismatch') { renderBlocked('This account is registered on another device. Ask your manager to reset your device, then sign in again.'); throw new Error('BLOCKED'); }
   if (S.onboarding) throw new Error('ONBOARD');
-  if (!S.state.rules_accepted || ['none', 'rejected'].includes(S.state.face_status)) { S.page = null; onboarding(); throw new Error('ONBOARD'); }
+  if (rulesDue() || ['none', 'rejected'].includes(S.state.face_status)) { S.page = null; onboarding(); throw new Error('ONBOARD'); }
 }
 function empTabs() {
   const u = unreadCount();
@@ -974,7 +1016,7 @@ function empHome() {
     btn = `<button class="bigbtn" disabled>${ic('check', 34)}<strong>Done</strong><small>${fmtTime(att.check_in_at)} – ${fmtTime(att.check_out_at)}</small></button>`;
   }
 
-  const banners = [festBanner()];
+  const banners = [festBanner(), trialBanner(false)];
   const lastPay = (S.data.payslips || [])[0];
   if (lastPay && daysBetween(lastPay.paid_on, today) <= 7) banners.push(`<button class="item unread" data-go-pay>${ic('wallet')}<span class="grow"><span class="name">Salary credited · ${inr(lastPay.net)}</span><span class="tiny muted">${monthLabel(lastPay.month.slice(0, 7))} · paid on ${fmtDate(lastPay.paid_on)} · tap for payslip</span></span>${ic('right', 18)}</button>`);
   if (isBirthday(S.me.dob, today)) banners.push(`<div class="card warn"><div class="row">${ic('gift')}<p><b>Happy Birthday, ${esc(firstName(S.me.name))}!</b><br><span class="small soft">Wishing you a wonderful year ahead. — Team Mr Lazy Studio</span></p></div></div>`);
@@ -994,7 +1036,7 @@ function empHome() {
       ${refreshBtn()}
     </div>
     ${banners.join('')}
-    <div class="card">
+    <div class="card" data-tour="today">
       <div class="between"><p class="eyebrow">Today</p>${pill}</div>
       <p id="clk" style="font-family:'Space Grotesk';font-size:40px;font-weight:700"></p>
       <p class="small soft">${fmtT(st.start_time)} – ${fmtT(st.end_time)} · <span class="c-green">On time until ${fmtT(st.late_after)}</span></p>
@@ -1002,7 +1044,7 @@ function empHome() {
     ${(!att || !att.check_out_at) && !hol ? '<div id="gps" class="card tight"></div>' : ''}
     ${btn}${note}
     <p class="eyebrow">${monthLabel(ym)}</p>
-    <div class="grid3">
+    <div class="grid3" data-tour="stats">
       <div class="stat"><b>${m.present}</b><span>Present</span></div>
       <div class="stat"><b class="c-orange">${m.late}</b><span>Late</span></div>
       <div class="stat"><b class="c-blue">${inProbation(S.me) ? '—' : fmtN(paidLeft)}</b><span>${inProbation(S.me) ? 'Probation' : 'Paid leave left'}</span></div>
@@ -1017,6 +1059,7 @@ function empHome() {
   if (document.getElementById('gps')) { updateGpsChip(); startWatch(); }
   if (faceOk && (!att || !att.check_in_at) && !hol) setTimeout(() => loadFace().catch(() => {}), 800);
   bind('#cin', 'click', openCheckIn);
+  if (tourDue()) setTimeout(() => { if (tourDue()) startTour(); }, 600);
   bind('#cout', 'click', doCheckOut);
   bind('#sign', 'click', () => openPage(() => summaryPage(toSign)));
   bind('[data-go-pay]', 'click', () => openPage(salaryPage));
@@ -1031,12 +1074,12 @@ function openCheckIn() {
   const m = openModal(`
     <div class="between"><h2 class="h2">Check in</h2><button class="btn ghost small" id="mx">Close</button></div>
     <div class="camera" id="cbox"><video id="vid" playsinline autoplay muted></video><div class="oval"></div><p class="status" id="cst">Starting camera…</p></div>
-    <div id="cact"><button class="shutter" id="snap" aria-label="Take selfie" disabled></button></div>`, stop);
+    <div id="cact"><button class="shutter" id="snap" aria-label="Take selfie" disabled></button><p class="tiny muted shint" id="shint">Getting the camera ready…</p></div>`, stop);
   const setSt = (t) => { const el = document.getElementById('cst'); if (el) el.textContent = t; };
   bind('#mx', 'click', closeModal, m);
-  const begin = () => startCamera(document.getElementById('vid')).then((s) => { stream = s; setSt('Loading face verification…'); return loadFace(); })
-    .then(() => { setSt('Look at the camera and tap the button'); const b = document.getElementById('snap'); if (b) b.disabled = false; })
-    .catch((e) => setSt(e && e.name === 'NotAllowedError' ? 'Camera permission is required.' : errMsg(e)));
+  const begin = () => startCamera(document.getElementById('vid')).then((s) => { stream = s; setSt('Loading face verification…'); shutterState('wait', 'Loading face check… (first time can take a minute)'); return loadFace(); })
+    .then(() => { setSt('Look at the camera'); shutterState('ready', 'Tap the button to check in'); })
+    .catch((e) => { const m = e && e.name === 'NotAllowedError' ? 'Camera permission is required.' : errMsg(e); setSt(m); shutterState('wait', m); });
   begin();
 
   const submit = async (manual, reason) => {
@@ -1054,12 +1097,12 @@ function openCheckIn() {
     } catch (e) {
       const code = errCode(e);
       if (!manual && (code === 'FACE_MISMATCH' || code === 'FACE_NOT_FOUND')) return failed(ERR[code]);
-      toast(errMsg(e), true); setSt(errMsg(e)); if (b) b.disabled = false;
+      toast(errMsg(e), true); setSt(errMsg(e)); if (manual) { if (b) b.disabled = false; } else shutterState('ready', 'Tap the button to try again');
     }
   };
   const failed = (msg) => {
     attempts++;
-    if (attempts < 3) { setSt(`${msg} (${attempts}/3)`); const b = document.getElementById('snap'); if (b) b.disabled = false; return; }
+    if (attempts < 3) { setSt(`${msg} (${attempts}/3)`); toast(msg, true); shutterState('ready', 'Tap the button to try again'); return; }
     stop();
     document.getElementById('cbox').innerHTML = `<img alt="Your photo" src="${cv.toDataURL('image/jpeg', 0.8)}" style="transform:scaleX(-1)">`;
     document.getElementById('cact').innerHTML = `<div class="card warn"><p class="small">Face could not be verified after 3 attempts. You can send this check-in to the manager for review.</p>
@@ -1068,11 +1111,12 @@ function openCheckIn() {
     bind('#msend', 'click', () => { const r = val('mr').trim(); if (r.length < 3) return toast(ERR.REASON_REQUIRED, true); submit(true, r); });
   };
   bind('#snap', 'click', async () => {
-    const v = document.getElementById('vid'); if (!v || !v.videoWidth) return;
-    document.getElementById('snap').disabled = true;
-    cv = grab(v); setSt('Checking your face…');
-    face = await readFace(cv).catch((e) => ({ error: e.message }));
-    if (face.error) { const msg = FACE_HINT[face.error] || errMsg(face.error); face = null; return failed(msg); }
+    const v = document.getElementById('vid'); if (!v || !v.videoWidth) return toast('Camera is still starting. Please wait a moment.');
+    shutterState('busy', 'Checking your face…'); setSt('Checking your face…');
+    const res = await captureFace(v);
+    cv = res.cv;
+    if (res.error) { const msg = FACE_HINT[res.error] || errMsg(res.error); face = null; return failed(msg); }
+    face = res.face;
     submit(false);
   }, m);
 }
@@ -1217,7 +1261,7 @@ function empMore() {
     <h1 class="title">More</h1>
     <div class="card tight"><div class="row">${ic('user')}<div class="col" style="gap:2px"><p style="font-weight:700">${esc(S.me.name)}</p><p class="tiny muted">${esc(S.me.email)}</p></div></div></div>
     ${menu([['profile', 'idcard', 'My Profile', (S.data.changes || []).some((c) => c.status === 'pending') ? 'Change pending' : ''], ['salary', 'wallet', 'Salary & Payslips'],
-      ['summary', 'sign', 'Monthly Summary', lastMonthToSign() ? 'To sign' : ''], ['rules', 'book', 'Employee Handbook']])}
+      ['summary', 'sign', 'Monthly Summary', lastMonthToSign() ? 'To sign' : ''], ['rules', 'book', 'Employee Handbook'], ['tour', 'info', 'App tour']])}
     ${notifyCard()}
     ${themeCard()}
     ${installCard()}
@@ -1235,6 +1279,7 @@ function empMore() {
     if (go === 'profile') openPage(profilePage);
     if (go === 'salary') openPage(salaryPage);
     if (go === 'resign') openPage(resignPage);
+    if (go === 'tour') startTour();
   });
 }
 
@@ -1357,11 +1402,12 @@ function profilePage() {
       <div class="field"><label for="c_bank">Bank name</label><input id="c_bank" value="${esc(p.bank_name || '')}"></div>
       <div class="field"><label for="c_acc">Account number</label><input id="c_acc" inputmode="numeric" value="${esc(p.bank_account || '')}"></div>
       <div class="field"><label for="c_ifsc">IFSC code</label><input id="c_ifsc" autocapitalize="characters" maxlength="11" value="${esc(p.bank_ifsc || '')}"></div>
-      <div class="field"><label for="c_upi">UPI ID (optional)</label><input id="c_upi" autocapitalize="none" value="${esc(p.upi_id || '')}"></div>
+      <div class="field"><label for="c_upi">UPI ID or UPI number</label><input id="c_upi" autocapitalize="none" placeholder="e.g. name@okhdfc or 98XXXXXXXX" value="${esc(p.upi_id || '')}"></div>
       <p class="tiny muted">Changes take effect after the manager approves them.</p>
       <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn primary" id="cs">Send request</button></div>`);
     bind('#mx', 'click', closeModal, m);
     bind('#cs', 'click', async (e) => {
+      if (!upiOk(val('c_upi'))) return toast(ERR.UPI_INVALID, true);
       const b = e.currentTarget; b.disabled = true;
       const { error } = await sb.rpc('request_profile_change', { p: { phone: val('c_phone'), bank_holder: val('c_holder'), bank_name: val('c_bank'), bank_account: val('c_acc'), bank_ifsc: val('c_ifsc'), upi_id: val('c_upi') } });
       if (error) { toast(errMsg(error), true); b.disabled = false; return; }
@@ -1369,7 +1415,9 @@ function profilePage() {
     }, m);
   });
 }
-const FIELD_LABEL = { phone: 'Mobile', upi_id: 'UPI ID', bank_holder: 'Account holder', bank_name: 'Bank', bank_account: 'Account number', bank_ifsc: 'IFSC' };
+// UPI ID (name@bank) or the 10-digit mobile number linked to UPI
+const upiOk = (v) => { const t = String(v || '').trim().replace(/\s/g, ''); return /^[A-Za-z0-9.\-_]{2,}@[A-Za-z]{2,}$/.test(t) || /^[6-9][0-9]{9}$/.test(t); };
+const FIELD_LABEL = { phone: 'Mobile', upi_id: 'UPI', bank_holder: 'Account holder', bank_name: 'Bank', bank_account: 'Account number', bank_ifsc: 'IFSC' };
 function salaryPage() {
   const list = S.data.payslips || [];
   mountPage(`${pageHead('Salary & Payslips')}
@@ -1493,6 +1541,20 @@ async function logoUrl() {
   logoData = { bytes: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), w: 256, h: 256 };
   return logoData;
 }
+let logoInkData = null;
+// MLS monogram in Ink on Ivory, stored as JPEG (for the brand payslip)
+async function logoInk() {
+  if (logoInkData) return logoInkData;
+  const img = new Image(); img.src = 'icons/logo-white.png';
+  await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+  const m = document.createElement('canvas'); m.width = m.height = 300;
+  const mg = m.getContext('2d'); mg.drawImage(img, 0, 0, 300, 300); mg.globalCompositeOperation = 'source-in'; mg.fillStyle = '#0B1017'; mg.fillRect(0, 0, 300, 300);
+  const cv = document.createElement('canvas'); cv.width = cv.height = 300;
+  const g = cv.getContext('2d'); g.fillStyle = '#FFFBF4'; g.fillRect(0, 0, 300, 300); g.drawImage(m, 0, 0);
+  const b64 = cv.toDataURL('image/jpeg', 0.95).split(',')[1];
+  logoInkData = { bytes: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), w: 300, h: 300 };
+  return logoInkData;
+}
 function savePdf(doc, name) {
   const blob = doc.output('blob');
   window.__lastPdf = blob;
@@ -1537,42 +1599,132 @@ function pdfTable(doc, x, y, w, title, rows, opts = {}) {
   });
   return y;
 }
+// Brand payslip (Ivory / Ink / Signal). Uses MiniPDF primitives plus letter-spacing.
+const IVORY = [255, 251, 244], INK = [11, 16, 23], SIGNAL = [228, 52, 52], MUTE = [110, 114, 120], RULE = [214, 208, 198];
+
+function bp(doc) {
+  const k = doc.k;
+  const tw = (t, cs) => doc.getTextWidth(t) + (cs ? (String(t).length - 1) * cs / k : 0);
+  // label-style text: caps, letter-spaced
+  const put = (t, x, y, { size = 10, bold = false, color = INK, cs = 0, align = 'left' } = {}) => {
+    doc.setFontSize(size); doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setTextColor(...color);
+    const w = tw(t, cs), xx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+    doc.cur.push(`BT ${cs} Tc ${doc.tc} rg /${doc.bold ? 'F2' : 'F1'} ${doc.fs} Tf ${doc.X(xx)} ${doc.Y(y)} Td (${doc.esc(t)}) Tj 0 Tc ET`);
+    return w;
+  };
+  const cap = (t, x, y, o = {}) => put(String(t).toUpperCase(), x, y, { size: 6.8, bold: true, color: MUTE, cs: 1.6, ...o });
+  const hair = (x1, y1, x2, y2, color = RULE, w = 0.5) => { doc.setDrawColor(...color); doc.cur.push(`${w} w ${doc.X(x1)} ${doc.Y(y1)} m ${doc.X(x2)} ${doc.Y(y2)} l S`); };
+  const box = (x, y, w, h, color) => { doc.setFillColor(...color); doc.rect(x, y, w, h, 'F'); };
+  return { put, cap, hair, box, tw };
+}
+
 function payslipPage(doc, logo, x, p) {
+  const { put, cap, hair, box } = bp(doc);
   const sm = x.summary || {}, ym = x.month.slice(0, 7);
-  pdfHeader(doc, logo, 'PAYSLIP', monthLabel(ym));
-  let y = 46;
-  const L = [['Employee', x.employee_name], ['Job title', x.job_title || '—'], ['Email', (p && p.email) || '—'], ['Joining date', p && p.joined_on ? fmtLong(p.joined_on) : '—']];
-  const R = [['Pay period', monthLabel(ym)], ['Paid on', fmtLong(x.paid_on)], ['Payment mode', x.pay_mode], ['Reference', x.reference || '—']];
-  doc.setFontSize(9.5);
-  L.forEach(([k, v], i) => { doc.setFont('helvetica', 'normal'); doc.setTextColor(120, 120, 120); doc.text(k, 14, y + i * 7); doc.setFont('helvetica', 'bold'); doc.setTextColor(22, 22, 26); doc.text(String(v), 44, y + i * 7); });
-  R.forEach(([k, v], i) => { doc.setFont('helvetica', 'normal'); doc.setTextColor(120, 120, 120); doc.text(k, 112, y + i * 7); doc.setFont('helvetica', 'bold'); doc.setTextColor(22, 22, 26); doc.text(String(v), 142, y + i * 7); });
-  y += 30;
-  const bk = x.bank || {};
-  const paidTo = x.pay_mode === 'UPI' && bk.upi ? `UPI ${bk.upi}` : `${bk.holder || ''} · ${bk.bank || ''} · A/c XXXX${bk.account_last4 || ''} · IFSC ${bk.ifsc || ''}`;
-  doc.setFont('helvetica', 'normal'); doc.setTextColor(120, 120, 120); doc.text('Paid to', 14, y); doc.setTextColor(22, 22, 26); doc.setFont('helvetica', 'bold'); doc.text(paidTo, 44, y);
-  y += 10;
-  const att = [['Working days', sm.working ?? '—'], ['Days present', sm.present ?? '—'], ['Paid leave', fmtN(sm.paid_leave)], ['Unpaid leave', fmtN(sm.unpaid_leave)],
-    ['Absent without leave', sm.absent ?? 0], ['Half days', sm.half_days ?? 0], ['Sundays counted (sandwich rule)', sm.sandwich_days ?? 0], ['Working days not employed', sm.not_employed_days ?? 0],
-    ['Deduction days', fmtN(x.deduction_days), true]];
-  const yA = pdfTable(doc, 14, y, 88, 'Attendance', att);
-  const adj = Number(x.adjustment) || 0;
-  const pay = [['Monthly salary', rsAmt(x.salary)], [`Per-day rate (salary / ${x.divisor})`, 'Rs. ' + Number(x.per_day).toLocaleString('en-IN', { minimumFractionDigits: 2 })],
-    [`Attendance deduction (${fmtN(x.deduction_days)} days)`, '- ' + rsAmt(x.deduction)]];
-  if (adj) pay.push([`Adjustment${x.adjustment_note ? ': ' + String(x.adjustment_note).slice(0, 26) : ''}`, (adj > 0 ? '+ ' : '- ') + rsAmt(Math.abs(adj))]);
-  pay.push(['NET PAY', rsAmt(x.net), true]);
-  const yP = pdfTable(doc, 108, y, 88, 'Salary', pay);
-  y = Math.max(yA, yP) + 10;
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(60, 60, 60);
-  doc.text(`Net pay in words: Rupees ${inWords(x.net)} Only`, 14, y);
+  const L = 18, R = 192, W = R - L;
+  box(0, 0, 210, 297, IVORY);
+
+  // header
+  doc.addImage(logo, 'JPEG', L, 16, 15, 15);
+  put('MR. LAZY STUDIO', L + 20, 22.5, { size: 9, bold: true, cs: 2.2 });
+  put('NEW DELHI  ·  INDIA', L + 20, 28, { size: 6.8, color: MUTE, cs: 1.6 });
+  put('PAYSLIP', R, 26, { size: 30, bold: true, align: 'right', cs: -0.5 });
+  put(monthLabel(ym).toUpperCase(), R, 32.5, { size: 8, bold: true, color: SIGNAL, cs: 2.2, align: 'right' });
+  hair(L, 40, R, 40, INK, 0.8);
+
+  // section heading like the brand manual: red number + ink caps
+  const sec = (n, title, y) => { put(n, L, y, { size: 7.5, bold: true, color: SIGNAL, cs: 1.6 }); put(title.toUpperCase(), L + 8, y, { size: 7.5, bold: true, cs: 2 }); };
+
+  // 01 employee
+  let y = 52;
+  sec('01', 'Employee', y);
+  const fields = [
+    ['Name', x.employee_name], ['Designation', x.job_title || '—'],
+    ['Employee email', (p && p.email) || '—'], ['Date of joining', p && p.joined_on ? fmtLong(p.joined_on) : '—'],
+    ['Pay period', monthLabel(ym)], ['Pay date', fmtLong(x.paid_on)]
+  ];
+  y += 9;
+  fields.forEach(([k, v], i) => {
+    const cx = i % 2 ? L + W / 2 + 4 : L, cy = y + Math.floor(i / 2) * 12;
+    cap(k, cx, cy); put(String(v), cx, cy + 5, { size: 10.5, bold: true });
+  });
+  y += 36;
+  hair(L, y, R, y);
+
+  // 02 attendance
+  y += 11;
+  sec('02', 'Attendance', y);
+  const stats = [
+    ['Working days', sm.working ?? '—'], ['Present', sm.present ?? '—'], ['Paid leave', fmtN(sm.paid_leave)],
+    ['Unpaid leave', fmtN(sm.unpaid_leave)], ['Absent', sm.absent ?? 0], ['Half days', sm.half_days ?? 0]
+  ];
   y += 7;
-  doc.setFontSize(8.5); doc.setTextColor(120, 120, 120);
-  doc.text(doc.splitTextToSize('Deduction days = absent days + unpaid leave days + Sundays counted under the sandwich rule + 0.5 x half days. Working days before joining or after the last working day are not paid.', 182), 14, y);
-  doc.setDrawColor(220, 220, 220); doc.line(14, 280, 196, 280);
-  doc.text('This is a computer-generated payslip and does not require a signature.', 14, 286);
-  doc.text('Mr Lazy Studio · mrlazystudio.in', 196, 286, { align: 'right' });
+  const cw = W / stats.length;
+  stats.forEach(([k, v], i) => {
+    const cx = L + i * cw;
+    if (i) hair(cx, y, cx, y + 16);
+    put(String(v), cx + (i ? 4 : 0), y + 8.5, { size: 18, bold: true });
+    cap(k, cx + (i ? 4 : 0), y + 14, { cs: 1.1 });
+  });
+  y += 21;
+  const extra = [];
+  if (Number(sm.sandwich_days)) extra.push(`Sundays under sandwich rule: ${sm.sandwich_days}`);
+  if (Number(sm.not_employed_days)) extra.push(`Working days before joining / after leaving: ${sm.not_employed_days}`);
+  if (Number(sm.late)) extra.push(`Late arrivals: ${sm.late}`);
+  if (extra.length) { put(extra.join('   ·   '), L, y, { size: 8, color: MUTE }); y += 6; }
+  hair(L, y, R, y);
+
+  // 03 earnings & deductions
+  y += 11;
+  sec('03', 'Earnings & deductions', y);
+  y += 9;
+  const cDays = L + 118, cAmt = R;
+  cap('Description', L, y); cap('Days', cDays, y, { align: 'right' }); cap('Amount (Rs.)', cAmt, y, { align: 'right' });
+  y += 3; hair(L, y, R, y, INK, 0.6);
+  const money = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+  const rows = [
+    ['Monthly salary', '', money(x.salary), false],
+    [`Attendance deduction  @ Rs. ${Number(x.per_day).toLocaleString('en-IN', { minimumFractionDigits: 2 })} / day`, fmtN(x.deduction_days), x.deduction ? '- ' + money(x.deduction) : '0', !!Number(x.deduction)]
+  ];
+  const adj = Number(x.adjustment) || 0;
+  if (adj) rows.push([`Adjustment${x.adjustment_note ? ' — ' + String(x.adjustment_note).slice(0, 40) : ''}`, '', (adj > 0 ? '+ ' : '- ') + money(Math.abs(adj)), adj < 0]);
+  rows.forEach(([d, days, amt, neg]) => {
+    y += 8.5;
+    put(d, L, y, { size: 9.5 });
+    put(days, cDays, y, { size: 9.5, color: MUTE, align: 'right' });
+    put(amt, cAmt, y, { size: 9.5, bold: true, color: neg ? SIGNAL : INK, align: 'right' });
+    y += 3.5; hair(L, y, R, y);
+  });
+
+  // net pay block
+  y += 8;
+  box(L, y, W, 26, INK);
+  box(L, y, 2.2, 26, SIGNAL);
+  put('NET PAY', L + 8, y + 10, { size: 7.5, bold: true, color: IVORY, cs: 2.4 });
+  put(`Rupees ${inWords(x.net)} Only`, L + 8, y + 18.5, { size: 8.5, color: [190, 192, 196] });
+  put('Rs. ' + money(x.net), R - 7, y + 16.5, { size: 22, bold: true, color: IVORY, align: 'right' });
+  y += 26;
+
+  // 04 payment
+  y += 14;
+  sec('04', 'Payment', y);
+  const bk = x.bank || {};
+  const pay = x.pay_mode === 'UPI' && bk.upi
+    ? [['Mode', 'UPI'], ['UPI ID', bk.upi], ['Reference', x.reference || '—']]
+    : [['Mode', x.pay_mode || 'Bank transfer'], ['Account', `${bk.bank || '—'}  ·  XXXX ${bk.account_last4 || '----'}`], ['IFSC', bk.ifsc || '—'], ['Reference', x.reference || '—']];
+  y += 9;
+  const pw = W / pay.length;
+  pay.forEach(([k, v], i) => { cap(k, L + i * pw, y); put(String(v), L + i * pw, y + 5, { size: 9.5, bold: true }); });
+
+  // footer
+  if (sm.trial) put('Trial month: office rules (late marks, half days, sandwich rule, absence) were not applied. Only leave was deducted.', L, 264, { size: 7.5, color: MUTE });
+  put('Deduction days = absent + unpaid leave + sandwich Sundays + 0.5 x half days. Per-day rate = monthly salary / ' + x.divisor + '.', L, 270, { size: 7.5, color: MUTE });
+  hair(L, 275, R, 275, INK, 0.6);
+  put('This is a computer-generated payslip and does not require a signature.', L, 281, { size: 7.5, color: MUTE });
+  put('MR. LAZY STUDIO  ·  MRLAZYSTUDIO.IN', R, 281, { size: 6.8, bold: true, cs: 1.6, align: 'right' });
 }
 async function payslipPdf(list, personOf) {
-  const [J, logo] = await Promise.all([loadPdf(), logoUrl()]);
+  const [J, logo] = await Promise.all([loadPdf(), logoInk()]);
   const doc = new J({ unit: 'mm', format: 'a4' });
   list.forEach((x, i) => { if (i) doc.addPage(); payslipPage(doc, logo, x, typeof personOf === 'function' ? personOf(x.user_id) : personOf); });
   const one = list.length === 1 ? list[0] : null;
@@ -1641,6 +1793,14 @@ function applyFestival() {
   fx.innerHTML = '<i class="strip"></i>' + Array.from({ length: 18 }, () => '<b></b>').join('');
   document.body.appendChild(fx);
 }
+function trialBanner(mgr) {
+  const rs = S.settings && S.settings.rules_start, ts = S.settings && S.settings.tracking_start;
+  if (!rs || todayStr() >= rs) return '';
+  const body = mgr
+    ? `Attendance is recorded, but late marks, half days, the sandwich rule and absence deductions start on ${fmtLong(rs)}. Only leave is deducted until then.${ts ? ` Working days before ${fmtLong(ts)} count as present unless leave was recorded.` : ''}`
+    : `Attendance is currently recorded on a trial basis. Late marks, half days and all other office rules take effect from ${fmtLong(rs)}.`;
+  return `<div class="card tight"><p class="eyebrow c-accent">Trial period</p><p class="small soft">${body}</p></div>`;
+}
 function festBanner() {
   const cur = festivalNow(); if (!cur || cur.diff < 0) return '';
   const { f, h, diff } = cur;
@@ -1699,6 +1859,84 @@ function todayState(p) {
   const late = nowMin() > tmin(S.settings.late_after);
   return { key: 'absent', label: late ? 'Not in' : 'Not yet', color: late ? 'red' : '' };
 }
+/* ================= app tour (spotlight walk-through on the real screens) ================= */
+const tourKey = () => `mls_tour_v1_${S.me.id}`;
+function tourDue() { try { return !S.onboarding && !S.touring && !S.page && !localStorage.getItem(tourKey()); } catch (_) { return false; } }
+function tourSteps() {
+  const rs = S.settings && S.settings.rules_start;
+  const trial = rs && todayStr() < rs ? ` Until ${fmtLong(rs)}, attendance is recorded on a trial basis, with no late marks or deductions.` : '';
+  if (isManager()) return [
+    { title: `Welcome, ${firstName(S.me.name)}`, body: 'This short tour introduces the main features of the manager app. It takes about a minute. Select Next to continue.' + trial },
+    { tab: 'today', el: '.grid4', title: 'Today at a glance', body: 'A summary of today’s attendance: employees who are on time, late, on leave or yet to check in. It updates throughout the day.' },
+    { tab: 'today', el: '.screen .list', title: 'Your team', body: 'Each employee’s status for today. Select a name to view the check-in selfie, time, distance from the office and full profile.' },
+    { tab: 'approvals', el: '[data-tab="approvals"]', title: 'Approvals', body: 'New registrations, leave and time requests, face verification photos, bank and UPI changes, and resignations are listed here for your decision. The badge shows the number pending.' },
+    { tab: 'report', el: '.tablebox, .screen .title', title: 'Monthly report', body: 'Monthly attendance for every employee, including late marks, half days, leave and deduction days. The report can be downloaded as an Excel file.' },
+    { tab: 'notices', el: '#newn', title: 'Notices', body: 'Publish announcements for the team. Every employee receives an app notification and an email.' },
+    { tab: 'more', el: '[data-go="payroll"]', title: 'Payroll', body: 'Once a month has closed, review each salary and select Mark as paid. The employee is notified and can download the payslip.' },
+    { tab: 'more', el: '[data-go="team"]', title: 'Team', body: 'Open an employee record to update the role and salary, set the probation period, record past leave, issue the experience letter or reset the registered device.' },
+    { tab: 'more', el: '[data-go="tour"]', title: 'Tour complete', body: 'You can view this tour again at any time from More → App tour.' }
+  ];
+  return [
+    { title: `Welcome, ${firstName(S.me.name)}`, body: 'This short tour shows you where everything is in the app. It takes about a minute. Select Next to continue.' + trial },
+    { tab: 'home', el: '[data-tour="today"]', title: 'Today', body: `Office hours and your attendance status for today. Check in by ${fmtT(S.settings.late_after)} to be marked on time. A check-in after ${fmtT(S.settings.halfday_after)} is recorded as a half day.` },
+    { tab: 'home', el: '#gps', optional: true, title: 'Office location', body: 'Indicates whether you are within the office premises. Check-in is available only at the office.' },
+    { tab: 'home', el: '#cin, #cout', optional: true, title: 'Check in & check out', body: 'On arrival, select Check In, face the camera and press the round button once to take your selfie. Select Check Out when you leave for the day.' },
+    { tab: 'home', el: '[data-tour="stats"]', title: 'This month', body: 'Your days present, late marks and remaining paid leave for the current month.' },
+    { tab: 'requests', el: '.chips', title: 'Requests', body: 'Apply for leave, half-day leave, emergency leave, late arrival or early departure. Paid leave must be requested at least two days in advance. You will be notified once the manager responds.' },
+    { tab: 'history', el: '.cal', title: 'History', body: 'Your attendance calendar: green indicates present, orange late, blue leave and red absent. Use the arrows to view previous months.' },
+    { tab: 'notices', el: '.screen .title', title: 'Notices', body: 'Official announcements from the office appear here. You will also receive a notification for each new notice.' },
+    { tab: 'more', el: '[data-go="profile"]', title: 'My profile', body: 'Your personal details, bank account and UPI. Any change to your mobile number, bank details or UPI requires the manager’s approval.' },
+    { tab: 'more', el: '[data-go="salary"]', title: 'Salary & payslips', body: 'You will be notified when your salary has been paid. Your monthly payslips are available here to download as PDF.' },
+    { tab: 'more', el: '[data-go="rules"]', title: 'Employee Handbook', body: 'The complete office policy, covering working hours, leave, late arrivals, salary and conduct. It is available for reference at any time.' },
+    { tab: 'more', el: '[data-go="tour"]', title: 'Tour complete', body: 'You can view this tour again at any time from More → App tour. Welcome to Mr Lazy Studio.' }
+  ];
+}
+async function startTour() {
+  const steps = tourSteps(); if (!steps.length) return;
+  const home = isManager() ? 'today' : 'home';
+  let i = 0, target = null;
+  S.touring = true;
+  document.getElementById('tour')?.remove();
+  const ov = document.createElement('div'); ov.id = 'tour'; ov.className = 'tour';
+  ov.innerHTML = '<div class="tour-hole"></div><div class="tour-tip" role="dialog" aria-live="polite"></div>';
+  document.body.appendChild(ov);
+  const hole = ov.querySelector('.tour-hole'), tip = ov.querySelector('.tour-tip');
+  const place = () => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    if (!target) { hole.style.cssText = `left:${vw / 2}px;top:${vh / 2}px;width:0;height:0`; tip.style.cssText = 'left:16px;right:16px;top:50%;transform:translateY(-50%)'; return; }
+    const r = target.getBoundingClientRect(), pad = 6;
+    hole.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px`;
+    const below = vh - r.bottom > r.top;
+    tip.style.cssText = below ? `left:16px;right:16px;top:${Math.min(r.bottom + 16, vh - tip.offsetHeight - 12)}px` : `left:16px;right:16px;top:${Math.max(12, r.top - tip.offsetHeight - 16)}px`;
+  };
+  const end = () => {
+    try { localStorage.setItem(tourKey(), '1'); } catch (_) {}
+    window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true);
+    ov.remove(); S.touring = false; S.page = null; S.tab = home; render(); window.scrollTo(0, 0);
+  };
+  const show = async (dir = 1) => {
+    const st = steps[i];
+    if (st.tab && (S.page || S.tab !== st.tab)) { S.page = null; S.tab = st.tab; await render(); await new Promise((r) => setTimeout(r, 250)); }
+    target = st.el ? document.querySelector(st.el) : null;
+    if (st.el && !target && st.optional) { i += dir; if (i < 0) i = 0; if (i >= steps.length) return end(); return show(dir); }
+    if (target) { target.scrollIntoView({ block: 'center', behavior: 'instant' }); await new Promise((r) => setTimeout(r, 60)); }
+    const last = i === steps.length - 1;
+    tip.innerHTML = `<p class="tiny muted">${i + 1} of ${steps.length}</p><h3>${esc(st.title)}</h3><p class="small soft">${esc(st.body)}</p>
+      <div class="tour-btns">${last ? '' : '<button class="btn ghost small" data-t="skip">Skip</button>'}<span class="grow"></span>
+      ${i ? '<button class="btn ghost small" data-t="back">Back</button>' : ''}<button class="btn primary small" data-t="next">${last ? 'Finish' : 'Next'}</button></div>`;
+    place(); requestAnimationFrame(place);
+    tip.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => {
+      const t = b.dataset.t;
+      if (t === 'skip') return end();
+      if (t === 'back') { i = Math.max(0, i - 1); return show(-1); }
+      if (last) return end();
+      i++; show(1);
+    }));
+  };
+  window.addEventListener('resize', place); window.addEventListener('scroll', place, true);
+  show();
+}
+
 function mgrToday() {
   const today = todayStr(), hol = holidayOn(today);
   const states = S.data.team.map((p) => ({ p, s: todayState(p) }));
@@ -1711,6 +1949,7 @@ function mgrToday() {
       ${refreshBtn()}
     </div>
     ${festBanner()}
+    ${trialBanner(true)}
     ${hol ? `<div class="card warn"><p class="eyebrow c-accent">Holiday</p><p>${esc(hol.name)} — office closed.</p></div>` : ''}
     ${bdays.map((p) => `<div class="card warn"><div class="row">${ic('gift')}<p class="small">Today is <b>${esc(p.name)}</b>’s birthday.</p></div></div>`).join('')}
     <div class="grid4">
@@ -1730,6 +1969,7 @@ function mgrToday() {
   </main>${mgrTabs()}`);
   fillSelfies();
   bind('[data-person]', 'click', (e) => openPersonDay(e.currentTarget.dataset.person, today));
+  if (tourDue()) setTimeout(() => { if (tourDue()) startTour(); }, 600);
 }
 
 async function openPersonDay(uid, day) {
@@ -1938,6 +2178,7 @@ async function employeePage(uid) {
       <div class="row" style="flex-wrap:wrap;gap:6px">${p.job_title ? `<span class="pill">${esc(p.job_title)}</span>` : ''}${inProbation(p) ? `<span class="pill orange">Probation until ${fmtDate(p.probation_until)}</span>` : '<span class="pill green">Confirmed</span>'}${ld ? `<span class="pill red">${ld < today ? 'Left' : 'Leaving'} ${fmtDate(ld)}</span>` : ''}</div>
       ${rowsTable(detailRows(p, show))}
       <div class="grid2"><button class="btn ghost small" id="showacc">${show ? 'Hide' : 'Show'} account number</button><button class="btn ghost small" id="edit">${ic('edit', 16)}Edit job & salary</button></div>
+      <button class="btn ghost small" id="recleave">${ic('cal', 16)}Record past leave</button>
       <div class="card tight"><p class="small">Device: ${p.devices && p.devices.length ? 'registered' : 'not registered'} · Face: ${f ? f.status : 'not registered'}</p>
         <div class="grid2">${p.devices && p.devices.length ? `<button class="btn ghost small" id="rdev">Reset device</button>` : '<span></span>'}${f ? `<button class="btn ghost small" id="rface">Reset face</button>` : '<span></span>'}</div></div>
       ${r && r.status === 'accepted' ? exitCard(r) : ''}
@@ -1946,6 +2187,7 @@ async function employeePage(uid) {
     bind('#back', 'click', () => openPage(teamPage));
     bind('#showacc', 'click', () => { show = !show; draw(); });
     bind('#edit', 'click', () => editEmployee(p));
+    bind('#recleave', 'click', () => recordLeave(p));
     bind('#rdev', 'click', async () => {
       const { error } = await sb.rpc('reset_device', { p_user: uid });
       if (error) return toast(errMsg(error), true);
@@ -1977,6 +2219,31 @@ function exitCard(r) {
     <label class="check"><input type="checkbox" id="h_access"> All passwords and access handed over or removed</label>
     <label class="check"><input type="checkbox" id="h_equip"> All studio equipment returned</label>
     ${ready ? '<button class="btn primary" id="rel" disabled>Release experience letter</button>' : `<p class="tiny muted">The experience letter can be released from ${fmtLong(r.final_last_day)}.</p>`}</div>`;
+}
+// leave that was approved outside the app (e.g. before the app started)
+function recordLeave(p) {
+  const m = openModal(`<h2 class="h2">Record past leave</h2><p class="small muted">${esc(p.name)}</p>
+    <p class="tiny muted">Use this for leave you approved outside the app. It is saved as approved leave and counts in that month's salary. Sundays inside it count only if the sandwich rule applies for that date.</p>
+    <div class="grid2"><div class="field"><label for="rl_a">From</label><input id="rl_a" type="date"></div>
+    <div class="field"><label for="rl_b">To (last day of leave)</label><input id="rl_b" type="date"></div></div>
+    <p class="small" id="rl_n"></p>
+    <div class="field"><label for="rl_p">Paid leave days</label><input id="rl_p" type="number" min="0" step="1" value="0"></div>
+    <div class="field"><label for="rl_r">Reason</label><input id="rl_r" placeholder="e.g. Approved family leave"></div>
+    <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn primary" id="rl_s">Save</button></div>`);
+  const count = () => {
+    const a = val('rl_a'), b = val('rl_b'), el = document.getElementById('rl_n'); if (!el) return;
+    if (!a || !b || b < a) { el.textContent = ''; return; }
+    let n = 0; for (let d = a; d <= b; d = addDays(d, 1)) if (isWorking(d)) n++;
+    el.textContent = `${n} working day${n === 1 ? '' : 's'}. Unpaid days = working days − paid days.`;
+  };
+  bind('#rl_a,#rl_b', 'change', count, m);
+  bind('#mx', 'click', closeModal, m);
+  bind('#rl_s', 'click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const { error } = await sb.rpc('record_leave', { p_user: p.id, p_start: val('rl_a') || null, p_end: val('rl_b') || null, p_paid: Number(val('rl_p') || 0), p_reason: val('rl_r').trim() });
+    if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+    closeModal(); toast('Leave recorded'); await refresh(); openPage(() => employeePage(p.id));
+  }, m);
 }
 function editEmployee(p) {
   const m = openModal(`<h2 class="h2">Edit job & salary</h2><p class="small muted">${esc(p.name)}</p>
@@ -2123,7 +2390,7 @@ function openPersonMonth(uid) {
     <p class="eyebrow">${monthLabel(ym)}</p>
     ${calendarHtml(ym, m.days)}
     <div class="list">${days.map((s) => { const a = att.find((x) => x.day === s); const k = m.days[s];
-      const lab = { on_time: ['On time', 'green'], late: ['Late', 'orange'], half_day: ['Half day', 'orange'], leave: ['Leave', 'blue'], absent: ['Absent', 'red'], pending: ['Today', ''] }[k] || [k, ''];
+      const lab = { on_time: ['On time', 'green'], late: ['Late', 'orange'], half_day: ['Half day', 'orange'], leave: ['Leave', 'blue'], absent: ['Absent', 'red'], pending: ['Today', ''], pre: ['Before app start', ''] }[k] || [k, ''];
       return `<button class="item" data-day="${s}"><div class="grow"><p class="name">${fmtDate(s)}</p><p class="tiny muted">${a ? `In ${fmtTime(a.check_in_at)} · Out ${fmtTime(a.check_out_at)}${a.early_leave ? ' · early' : ''}` : ''}</p></div><span class="pill ${lab[1]}">${lab[0]}</span></button>`; }).join('')}</div>`);
   bind('#mx', 'click', closeModal, md);
   bind('[data-day]', 'click', (e) => openPersonDay(uid, e.currentTarget.dataset.day), md);
@@ -2133,7 +2400,7 @@ function mgrMore() {
   mount(`<main class="screen">
     <h1 class="title">More</h1>
     <div class="card tight"><div class="row">${ic('user')}<div class="col" style="gap:2px"><p style="font-weight:700">${esc(S.me.name)}</p><p class="tiny muted">${esc(S.me.email)} · Manager</p></div></div></div>
-    ${menu([['team', 'users', 'Team', (S.data.registrations || []).length ? `${S.data.registrations.length} new` : ''], ['payroll', 'wallet', 'Payroll'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Employee Handbook'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password']])}
+    ${menu([['team', 'users', 'Team', (S.data.registrations || []).length ? `${S.data.registrations.length} new` : ''], ['payroll', 'wallet', 'Payroll'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Employee Handbook'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password'], ['tour', 'info', 'App tour']])}
     ${notifyCard()}
     ${themeCard()}
     ${installCard()}
@@ -2150,6 +2417,7 @@ function mgrMore() {
     if (go === 'rules') openPage(rulesEditPage);
     if (go === 'office') openPage(officePage);
     if (go === 'password') openPage(passwordPage);
+    if (go === 'tour') startTour();
   });
 }
 
@@ -2284,6 +2552,10 @@ function officePage() {
     S.settings = data; toast('Settings saved');
   });
 }
+
+// app feel: block pinch-zoom on iPhone (Safari ignores user-scalable=no)
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
 
 boot();
 })();
