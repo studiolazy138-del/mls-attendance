@@ -585,6 +585,7 @@ async function onboarding() {
   if (firstTime) steps.push('welcome', 'permissions');
   if (rulesDue()) steps.push('rules');
   if (!mgr && ['none', 'rejected'].includes(S.state.face_status)) steps.push('face');
+  if (!steps.length) { S.onboarding = false; return refresh(); }
   let i = 0;
   const bar = () => steps.length > 1 ? `<div class="steps">${steps.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>` : '';
   const finish = async () => {
@@ -1102,6 +1103,8 @@ function openCheckIn() {
     } catch (e) {
       const code = errCode(e);
       if (!manual && (code === 'FACE_MISMATCH' || code === 'FACE_NOT_FOUND')) return failed(ERR[code]);
+      // handbook not accepted yet: open the handbook screen instead of showing an error
+      if ((code === 'RULES_NOT_ACCEPTED' || code === 'RULES_CHANGED') && (S.state.rules_accepted = false, rulesDue())) { closeModal(); S.page = null; return onboarding(); }
       toast(errMsg(e), true); setSt(errMsg(e)); if (manual) { if (b) b.disabled = false; } else shutterState('ready', 'Tap the button to try again');
     }
   };
