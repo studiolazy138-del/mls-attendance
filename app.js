@@ -128,6 +128,11 @@ const ERR = {
   SELFIE_MISSING: 'The photo could not be uploaded. Check your internet connection and try again.',
   NOT_IN: 'Please check in first.',
   ALREADY_OUT: 'You have already checked out today.',
+  CORRECTION_WINDOW: 'Corrections can be requested for the last 7 days only.',
+  OUT_TIME_REQUIRED: 'For a past day, please enter both the check-in and check-out time.',
+  NOT_CHECKED_IN: 'There is no check-in for this day. Choose “Both” and enter both times.',
+  BAD_TIMES: 'Please check the times. Check-out must be after check-in and not in the future.',
+  DUPLICATE_REQUEST: 'You already have a pending request for this day.',
   RULES_NOT_ACCEPTED: 'Please review and accept the Employee Handbook first.',
   RULES_CHANGED: 'The Employee Handbook has been updated. Please review it again.',
   NAME_REQUIRED: 'Please type your full name.',
@@ -871,11 +876,13 @@ function editNotice(n) {
 
 /* ================= shared pieces ================= */
 const STATUS = { on_time: ['On time', 'green'], late: ['Late', 'orange'], half_day: ['Half day', 'orange'] };
-const KIND = { leave: 'Leave', half_day_leave: 'Half-day leave', emergency_leave: 'Emergency leave', late_arrival: 'Late arrival', early_leave: 'Early departure' };
-const KIND_CHIP = { leave: 'Leave', half_day_leave: 'Half day', emergency_leave: 'Emergency', late_arrival: 'Late arrival', early_leave: 'Early departure' };
+const KIND = { leave: 'Leave', half_day_leave: 'Half-day leave', emergency_leave: 'Emergency leave', late_arrival: 'Late arrival', early_leave: 'Early departure', correction: 'Attendance correction' };
+const KIND_CHIP = { leave: 'Leave', half_day_leave: 'Half day', emergency_leave: 'Emergency', late_arrival: 'Late arrival', early_leave: 'Early departure', correction: 'Missed punch' };
+const PUNCH = { in: 'Check-in', out: 'Check-out', both: 'Both' };
 const halfLabel = (h) => (h === 'first' ? `First half (${fmtT(S.settings.start_time)} – ${fmtT(S.settings.half_split)})` : `Second half (${fmtT(S.settings.half_split)} – ${fmtT(S.settings.end_time)})`);
 const RSTAT = { pending: ['Pending', 'orange'], approved: ['Approved', 'green'], rejected: ['Declined', 'red'], cancelled: ['Cancelled', ''] };
 function reqLine(q) {
+  if (q.kind === 'correction') return [fmtDate(q.start_date), q.in_time ? `check-in ${fmtT(q.in_time)}` : '', q.out_time ? `check-out ${fmtT(q.out_time)}` : ''].filter(Boolean).join(' · ');
   if (q.kind === 'half_day_leave') return `${fmtDate(q.start_date)} · ${halfLabel(q.half)} · ${Number(q.paid_days) ? 'paid' : 'unpaid'}`;
   if (q.kind === 'leave' || q.kind === 'emergency_leave') {
     const days = Number(q.days), paid = Number(q.paid_days), unpaid = Math.round((days - paid) * 10) / 10;
@@ -1181,6 +1188,7 @@ function leavePreview() {
 function empRequests() {
   const r = S.req, today = todayStr();
   if (!r.start) r.start = ['leave', 'half_day_leave'].includes(r.kind) ? addDays(today, S.settings.paid_notice_days) : today;
+  if (r.kind === 'correction' && !r.punch) r.punch = 'out';
   const range = r.kind === 'leave' || r.kind === 'emergency_leave';
   mount(`<main class="screen">
     <h1 class="title">New request</h1>
@@ -1189,6 +1197,12 @@ function empRequests() {
       ? `<div class="grid2"><div class="field"><label for="rs">From</label><input type="date" id="rs" min="${today}" value="${esc(r.start)}"></div>
          <div class="field"><label for="re">To</label><input type="date" id="re" min="${esc(r.start || today)}" value="${esc(r.end || r.start)}"></div></div>
          <div id="prev">${leavePreview()}</div>`
+      : r.kind === 'correction'
+      ? `<p class="tiny muted">Forgot to check in or check out, or the app did not work? Request a correction for any of the last 7 days. The manager will review it.</p>
+         <div class="field"><label for="rs">Date</label><input type="date" id="rs" min="${addDays(today, -7)}" max="${today}" value="${esc(r.start)}"></div>
+         <div class="chips" role="group" aria-label="What was missed">${Object.entries(PUNCH).map(([k, l]) => `<button class="chip ${r.punch === k ? 'on' : ''}" data-punch="${k}">${l}</button>`).join('')}</div>
+         <div class="grid2">${r.punch !== 'out' ? `<div class="field"><label for="ri">Check-in time</label><input type="time" id="ri" value="${esc(r.tin || '')}"></div>` : ''}
+         ${r.punch !== 'in' ? `<div class="field"><label for="ro">Check-out time</label><input type="time" id="ro" value="${esc(r.tout || '')}"></div>` : ''}</div>`
       : r.kind === 'half_day_leave'
       ? `<div class="field"><label for="rs">Date</label><input type="date" id="rs" min="${today}" value="${esc(r.start)}"></div>
          <div class="chips" role="group" aria-label="Which half">${['first', 'second'].map((h) => `<button class="chip ${r.half === h ? 'on' : ''}" data-half="${h}">${halfLabel(h)}</button>`).join('')}</div>
@@ -1207,16 +1221,33 @@ function empRequests() {
   </main>${empTabs()}`);
   bind('[data-kind]', 'click', (e) => { S.req = { kind: e.currentTarget.dataset.kind, start: '', end: '', time: '', reason: val('rr'), half: '' }; empRequests(); });
   bind('[data-half]', 'click', (e) => { r.half = e.currentTarget.dataset.half; r.reason = val('rr'); r.start = val('rs'); empRequests(); });
+  bind('[data-punch]', 'click', (e) => { r.punch = e.currentTarget.dataset.punch; r.reason = val('rr'); r.start = val('rs'); r.tin = val('ri'); r.tout = val('ro'); empRequests(); });
   const sync = () => {
     r.start = val('rs'); r.reason = val('rr');
     const re = document.getElementById('re'); if (re) { if (re.value < r.start) re.value = r.start; re.min = r.start; r.end = re.value; }
     const rt = document.getElementById('rt'); if (rt) r.time = rt.value;
+    const ri = document.getElementById('ri'); if (ri) r.tin = ri.value;
+    const ro = document.getElementById('ro'); if (ro) r.tout = ro.value;
     const p = document.getElementById('prev'); if (p) p.innerHTML = leavePreview();
   };
-  bind('#rs,#re,#rt', 'change', sync); bind('#rr', 'input', sync);
+  bind('#rs,#re,#rt,#ri,#ro', 'change', sync); bind('#rr', 'input', sync);
   bind('#rsub', 'click', async (e) => {
     sync(); const b = e.currentTarget;
     if (r.kind === 'half_day_leave' && !r.half) return toast(ERR.HALF_REQUIRED, true);
+    if (r.kind === 'correction') {
+      const tin = r.punch !== 'out' ? (r.tin || null) : null, tout = r.punch !== 'in' ? (r.tout || null) : null;
+      if ((r.punch !== 'out' && !tin) || (r.punch !== 'in' && !tout)) return toast(ERR.TIME_REQUIRED, true);
+      b.disabled = true;
+      const { error } = await sb.rpc('submit_correction', { p_day: r.start || null, p_in: tin, p_out: tout, p_reason: r.reason });
+      if (error) {
+        const c = errCode(error);
+        const msg = { ALREADY_IN: 'A check-in is already recorded for this day. Choose “Check-out”.', ALREADY_OUT: 'A check-out is already recorded for this day.', NOT_WORKING_DAY: 'The office was closed on this day.' }[c];
+        toast(msg || errMsg(error), true); b.disabled = false; return;
+      }
+      toast('Correction sent to the manager');
+      S.req = { kind: 'correction', start: '', end: '', time: '', reason: '', half: '', punch: r.punch };
+      return refresh();
+    }
     b.disabled = true;
     try {
       const { data, error } = await sb.rpc('submit_request', { p_kind: r.kind, p_start: r.start || null, p_end: range ? (r.end || r.start) : null,
@@ -1881,6 +1912,7 @@ function tourSteps() {
     { tab: 'report', el: '.tablebox, .screen .title', title: 'Monthly report', body: 'Monthly attendance for every employee, including late marks, half days, leave and deduction days. The report can be downloaded as an Excel file.' },
     { tab: 'notices', el: '#newn', title: 'Notices', body: 'Publish announcements for the team. Every employee receives an app notification and an email.' },
     { tab: 'more', el: '[data-go="payroll"]', title: 'Payroll', body: 'Once a month has closed, review each salary and select Mark as paid. The employee is notified and can download the payslip.' },
+    { tab: 'more', el: '[data-go="leavecal"]', title: 'Leave calendar', body: 'A monthly calendar of approved and pending leave, so you can see who is away before planning deadlines.' },
     { tab: 'more', el: '[data-go="team"]', title: 'Team', body: 'Open an employee record to update the role and salary, set the probation period, record past leave, issue the experience letter or reset the registered device.' },
     { tab: 'more', el: '[data-go="tour"]', title: 'Tour complete', body: 'You can view this tour again at any time from More → App tour.' }
   ];
@@ -1890,7 +1922,7 @@ function tourSteps() {
     { tab: 'home', el: '#gps', optional: true, title: 'Office location', body: 'Indicates whether you are within the office premises. Check-in is available only at the office.' },
     { tab: 'home', el: '#cin, #cout', optional: true, title: 'Check in & check out', body: 'On arrival, select Check In, face the camera and press the round button once to take your selfie. Select Check Out when you leave for the day.' },
     { tab: 'home', el: '[data-tour="stats"]', title: 'This month', body: 'Your days present, late marks and remaining paid leave for the current month.' },
-    { tab: 'requests', el: '.chips', title: 'Requests', body: 'Apply for leave, half-day leave, emergency leave, late arrival or early departure. Paid leave must be requested at least two days in advance. You will be notified once the manager responds.' },
+    { tab: 'requests', el: '.chips', title: 'Requests', body: 'Apply for leave, half-day leave, emergency leave, late arrival or early departure. Use Missed punch if you forgot to check in or out. Paid leave must be requested at least two days in advance. You will be notified once the manager responds.' },
     { tab: 'history', el: '.cal', title: 'History', body: 'Your attendance calendar: green indicates present, orange late, blue leave and red absent. Use the arrows to view previous months.' },
     { tab: 'notices', el: '.screen .title', title: 'Notices', body: 'Official announcements from the office appear here. You will also receive a notification for each new notice.' },
     { tab: 'more', el: '[data-go="profile"]', title: 'My profile', body: 'Your personal details, bank account and UPI. Any change to your mobile number, bank details or UPI requires the manager’s approval.' },
@@ -1943,6 +1975,61 @@ async function startTour() {
   };
   window.addEventListener('resize', place); window.addEventListener('scroll', place, true);
   show();
+}
+
+/* manager: who is on leave when */
+async function leaveCalendarPage() {
+  const ym = S.lcYm || (S.lcYm = monthOf(todayStr()));
+  const a = `${ym}-01`, b = `${ym}-${pad(monthDays(ym))}`, today = todayStr();
+  mountPage(`${pageHead('Leave calendar')}<div class="center"><div class="spinner"></div></div>`);
+  const { data, error } = await sb.from('requests').select('*').in('kind', LEAVE_KINDS).in('status', ['approved', 'pending'])
+    .lte('start_date', b).gte('end_date', a).order('start_date');
+  if (!S.page) return;
+  if (error) { toast(errMsg(error), true); return; }
+  const reqs = data || [];
+  const byDay = {};
+  reqs.forEach((q) => {
+    for (let d = q.start_date < a ? a : q.start_date; d <= q.end_date && d <= b; d = addDays(d, 1)) {
+      if (!isWorking(d)) continue;
+      (byDay[d] = byDay[d] || []).push(q);
+    }
+  });
+  const initials = (uid) => (nameOf(uid) || '?').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const hol = (d) => (S.holidays || []).find((h) => h.day === d);
+  const first = isoDow(a);
+  let cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<div class="h">${d}</div>`).join('');
+  for (let i = 1; i < first; i++) cells += '<div></div>';
+  for (let n = 1; n <= monthDays(ym); n++) {
+    const d = `${ym}-${pad(n)}`, list = byDay[d] || [], h = hol(d);
+    const off = !isWorking(d);
+    cells += `<button class="lc ${off ? 'off' : ''} ${h ? 'hol' : ''} ${d === today ? 'today' : ''}" data-lday="${d}" ${list.length || h ? '' : 'tabindex="-1"'}>
+      <span class="n">${n}</span>${h ? '<span class="tag">Holiday</span>' : ''}
+      <span class="who">${list.slice(0, 3).map((q) => `<i class="${q.status === 'pending' ? 'pend' : ''} ${q.kind === 'half_day_leave' ? 'half' : ''}">${initials(q.user_id)}</i>`).join('')}${list.length > 3 ? `<i>+${list.length - 3}</i>` : ''}</span></button>`;
+  }
+  const rows = reqs.map((q) => {
+    const [l, c] = RSTAT[q.status];
+    return `<div class="item"><div class="grow"><p class="name">${esc(nameOf(q.user_id))} · ${KIND[q.kind]}</p><p class="tiny muted">${reqLine(q)}</p></div><span class="pill ${c}">${l}</span></div>`;
+  }).join('');
+  mountPage(`${pageHead('Leave calendar')}
+    <div class="between card tight" style="padding:6px;flex-direction:row">
+      <button class="btn ghost icon" id="lcprev" aria-label="Previous month" style="border:none;background:none">${ic('left', 20)}</button>
+      <p style="font-weight:700;letter-spacing:.1em;text-transform:uppercase">${monthLabel(ym)}</p>
+      <button class="btn ghost icon" id="lcnext" aria-label="Next month" style="border:none;background:none">${ic('right', 20)}</button></div>
+    <div class="lcal">${cells}</div>
+    <p class="tiny muted">Filled initials are approved leave, outlined are pending requests, and a dashed border is a half day. Tap a date to see who is away.</p>
+    <p class="eyebrow">This month</p>
+    <div class="list">${rows || '<p class="small muted">No leave this month.</p>'}</div>`);
+  bind('#lcprev', 'click', () => { S.lcYm = shiftMonth(ym, -1); leaveCalendarPage(); });
+  bind('#lcnext', 'click', () => { S.lcYm = shiftMonth(ym, 1); leaveCalendarPage(); });
+  bind('[data-lday]', 'click', (e) => {
+    const d = e.currentTarget.dataset.lday, list = byDay[d] || [], h = hol(d);
+    if (!list.length && !h) return;
+    const m = openModal(`<h2 class="h2">${fmtLong(d)}</h2>
+      ${h ? `<p class="small c-accent">${esc(h.name)} — office closed</p>` : ''}
+      <div class="list">${list.map((q) => { const [l, c] = RSTAT[q.status]; return `<div class="item"><div class="grow"><p class="name">${esc(nameOf(q.user_id))}</p><p class="tiny muted">${KIND[q.kind]}${q.kind === 'half_day_leave' ? ` · ${halfLabel(q.half)}` : ''} · ${esc(q.reason || '')}</p></div><span class="pill ${c}">${l}</span></div>`; }).join('')}</div>
+      <button class="btn ghost" id="mx">Close</button>`);
+    bind('#mx', 'click', closeModal, m);
+  });
 }
 
 function mgrToday() {
@@ -2433,7 +2520,7 @@ function mgrMore() {
   mount(`<main class="screen">
     <h1 class="title">More</h1>
     <div class="card tight"><div class="row">${ic('user')}<div class="col" style="gap:2px"><p style="font-weight:700">${esc(S.me.name)}</p><p class="tiny muted">${esc(S.me.email)} · Manager</p></div></div></div>
-    ${menu([['team', 'users', 'Team', (S.data.registrations || []).length ? `${S.data.registrations.length} new` : ''], ['payroll', 'wallet', 'Payroll'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Employee Handbook'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password'], ['tour', 'info', 'App tour']])}
+    ${menu([['team', 'users', 'Team', (S.data.registrations || []).length ? `${S.data.registrations.length} new` : ''], ['payroll', 'wallet', 'Payroll'], ['leavecal', 'cal', 'Leave calendar'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Employee Handbook'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password'], ['tour', 'info', 'App tour']])}
     ${notifyCard()}
     ${themeCard()}
     ${installCard()}
@@ -2446,6 +2533,7 @@ function mgrMore() {
     const go = e.currentTarget.dataset.go;
     if (go === 'team') openPage(teamPage);
     if (go === 'payroll') openPage(payrollPage);
+    if (go === 'leavecal') { S.lcYm = monthOf(todayStr()); openPage(leaveCalendarPage); }
     if (go === 'holidays') openPage(holidaysPage);
     if (go === 'rules') openPage(rulesEditPage);
     if (go === 'office') openPage(officePage);
