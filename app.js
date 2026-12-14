@@ -191,6 +191,9 @@ function errMsg(e) {
   if (out) return `You are ${out[1]} m from the office. Check-in is allowed within ${S.settings.radius_m} m.`;
   for (const k of Object.keys(ERR)) if (m.includes(k)) return ERR[k];
   if (/Invalid login credentials/i.test(m)) return 'Incorrect email or password.';
+  if (/session_not_found|Session not found|Auth session missing|JWT expired|refresh_token_not_found/i.test(m)) return 'Your session has ended. Please sign in again.';
+  if (/same_password|should be different from the old password/i.test(m)) return 'The new password must be different from the current one.';
+  if (/weak_password|Password should/i.test(m)) return 'This password is too weak. Use at least 8 characters with letters and numbers.';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'No internet connection. Please try again.';
   return 'Something went wrong. Please try again.';
 }
@@ -521,7 +524,7 @@ function registrationForm() {
     ${editing ? '<button class="btn ghost" id="f_cancel">Cancel</button>' : ''}
     <button class="btn danger" id="lo">Sign out</button></main>`;
   bind('#f_ok', 'change', (e) => { document.getElementById('f_go').disabled = !e.currentTarget.checked; });
-  bind('#lo', 'click', () => sb.auth.signOut());
+  bind('#lo', 'click', () => sb.auth.signOut({ scope: 'local' }));
   bind('#f_cancel', 'click', registrationPending);
   bind('#f_go', 'click', async (e) => {
     const b = e.currentTarget;
@@ -552,11 +555,11 @@ function registrationPending() {
     <button class="btn danger" id="lo">Sign out</button></main>`;
   bind('#chk', 'click', start);
   bind('#edit', 'click', () => { S.state.status = 'pending'; registrationForm(); });
-  bind('#lo', 'click', () => sb.auth.signOut());
+  bind('#lo', 'click', () => sb.auth.signOut({ scope: 'local' }));
 }
 function renderBlocked(msg) {
   $app.innerHTML = `<div class="center">${ic('shield', 40)}<h2>Access unavailable</h2><p class="muted">${esc(msg)}</p><button class="btn ghost" id="lo">Sign out</button></div>`;
-  bind('#lo', 'click', () => sb.auth.signOut());
+  bind('#lo', 'click', () => sb.auth.signOut({ scope: 'local' }));
 }
 
 /* ================= onboarding ================= */
@@ -925,7 +928,12 @@ function passwordPage() {
     if (a.length < 8) return toast('Password must be at least 8 characters.', true);
     if (a !== b) return toast('Passwords do not match.', true);
     const { error } = await sb.auth.updateUser({ password: a });
-    if (error) return toast(errMsg(error), true);
+    if (error) {
+      toast(errMsg(error), true);
+      // the session was ended elsewhere: sign out on this device so they can sign in again
+      if (/session_not_found|Session not found|Auth session missing/i.test(String(error.message || error.code || ''))) setTimeout(() => sb.auth.signOut({ scope: 'local' }), 1500);
+      return;
+    }
     toast('Password updated'); closePage();
   });
 }
@@ -1310,7 +1318,7 @@ function empMore() {
     <p class="tiny muted" style="text-align:center">MLS Attendance ${esc(C.APP_VERSION || '')}</p>
   </main>${empTabs()}`);
   bindTheme(empMore); bindNotify(empMore);
-  bind('#lo', 'click', () => sb.auth.signOut());
+  bind('#lo', 'click', () => sb.auth.signOut({ scope: 'local' }));
   bind('[data-go]', 'click', (e) => {
     const go = e.currentTarget.dataset.go;
     if (go === 'rules') openPage(rulebookPage);
@@ -2528,7 +2536,7 @@ function mgrMore() {
     <p class="tiny muted" style="text-align:center">MLS Attendance ${esc(C.APP_VERSION || '')}</p>
   </main>${mgrTabs()}`);
   bindTheme(mgrMore); bindNotify(mgrMore);
-  bind('#lo', 'click', () => sb.auth.signOut());
+  bind('#lo', 'click', () => sb.auth.signOut({ scope: 'local' }));
   bind('[data-go]', 'click', (e) => {
     const go = e.currentTarget.dataset.go;
     if (go === 'team') openPage(teamPage);
