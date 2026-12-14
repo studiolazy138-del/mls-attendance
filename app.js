@@ -581,6 +581,39 @@ async function loadRules() {
   if (error) throw error;
   return data || [];
 }
+// the most important rules, built from the live settings so they always match the app
+function keyRulesHtml() {
+  const st = S.settings || {};
+  const days = (st.working_days || []).length === 6 ? 'Monday to Saturday' : 'working days';
+  const groups = [
+    ['Timings', 'clock', [
+      `Office hours are <b>${fmtT(st.start_time)} – ${fmtT(st.end_time)}</b>, ${days}. Sunday and listed holidays are off.`,
+      `Check in by <b>${fmtT(st.late_after)}</b> to be on time. Check-in after that is <b>late</b>.`,
+      `Check-in after <b>${fmtT(st.halfday_after)}</b> is recorded as a <b>half day</b>.`,
+      `Every <b>${st.lates_per_halfday || 3} late marks</b> in a month count as <b>one half day</b>.`,
+      'Leaving early must be informed through the app (Early departure).'
+    ]],
+    ['Check-in', 'pin', [
+      `Check in and check out <b>at the office only</b> (within ${st.radius_m || 100} m), with a selfie.`,
+      'Always check out before leaving. Forgot? Send a <b>Missed punch</b> request within 7 days.'
+    ]],
+    ['Leave', 'cal', [
+      `<b>${st.paid_leaves_per_month || 1} paid leave per month</b>, only if applied at least <b>${st.paid_notice_days || 2} days in advance</b>. Otherwise it is unpaid.`,
+      `Leave of more than ${st.long_leave_days || 2} days needs <b>${st.long_leave_notice_wd || 10} working days’ notice</b>.`,
+      '<b>No paid leave during probation.</b> Emergency leave is always unpaid.',
+      '<b>Sandwich rule:</b> leave or absence on the Saturday before or the Monday after a Sunday makes that Sunday a leave day too.',
+      'Unused leave does not carry forward and cannot be encashed.'
+    ]],
+    ['Salary & exit', 'wallet', [
+      `Salary is paid on the <b>${st.salary_day || 10}th</b> of every month. Payslips are in the app.`,
+      `Deduction per day = monthly salary ÷ <b>${st.salary_divisor || 26}</b>, for absent days, unpaid leave, sandwich Sundays and half days (½ day each).`,
+      `Resignation needs at least <b>${st.notice_days || 30} days’ notice</b>. The experience letter is issued after handover.`
+    ]]
+  ];
+  return `<div class="card keyrules"><p class="eyebrow c-accent">Key rules at a glance</p>
+    ${groups.map(([t, i, items]) => `<div class="kr-group"><p class="kr-title">${ic(i, 16)}${t}</p><ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul></div>`).join('')}
+    <p class="tiny muted">The full handbook is below. If anything differs, the handbook applies.</p></div>`;
+}
 function rulesHtml(rules) {
   return rules.map((r, i) => `<div class="card rule"><h3>${i + 1}. ${esc(r.title)}</h3><p>${esc(r.body)}</p></div>`).join('');
 }
@@ -675,6 +708,8 @@ async function onboarding() {
         <h1 class="title">Office rules</h1>
         ${rs ? `<div class="card warn"><p class="eyebrow c-accent">Important</p><p class="small">The following office rules of Mr Lazy Studio take effect from <b>${fmtLong(rs)}</b>. Until then, attendance is recorded on a trial basis without late marks or deductions.</p></div>` : ''}
         <p class="soft small">Please read the Mr Lazy Studio Employee Handbook carefully. Your acceptance is required to continue.</p>
+        ${keyRulesHtml()}
+        <p class="eyebrow">Full handbook</p>
         ${rulesHtml(rules)}
         <div class="card">
           <label class="check"><input type="checkbox" id="ack"> I have read the Mr Lazy Studio Employee Handbook – 2027 Edition and agree to follow it${rs ? ` from ${fmtLong(rs)}` : ''}. I understand that applicable law and my written employment terms prevail where they provide a greater entitlement.</label>
@@ -947,7 +982,9 @@ async function rulebookPage() {
   } catch (e) { toast(errMsg(e), true); }
   if (!S.page) return;
   mountPage(`${pageHead('Employee Handbook')}
-    ${acc ? `<p class="small muted">Accepted by ${esc(acc.typed_name)} on ${fmtStamp(acc.accepted_at)} (version ${acc.version}).</p>` : ''}
+    ${acc ? `<p class="small muted">Accepted on ${fmtStamp(acc.accepted_at)} (version ${acc.version}).</p>` : ''}
+    ${keyRulesHtml()}
+    <p class="eyebrow">Full handbook</p>
     ${rulesHtml(rules)}`);
 }
 function installCard() {
