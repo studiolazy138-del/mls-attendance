@@ -606,6 +606,7 @@ function keyRulesHtml() {
     ]],
     ['Salary & exit', 'wallet', [
       `Salary is paid on the <b>${st.salary_day || 10}th</b> of every month. Payslips are in the app.`,
+      'Salary review after <b>12 months</b> from joining (interns after <b>6 months</b>). Increments depend on performance and are not automatic.',
       `Deduction per day = monthly salary ÷ <b>${st.salary_divisor || 26}</b>, for absent days, unpaid leave, sandwich Sundays and half days (½ day each).`,
       `Resignation needs at least <b>${st.notice_days || 30} days’ notice</b>. The experience letter is issued after handover.`
     ]]
