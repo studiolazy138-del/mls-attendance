@@ -2137,14 +2137,13 @@ function openFix(uid, day, a) {
       ${[['on_time', 'On time'], ['late', 'Late'], ['half_day', 'Half day'], ['absent', 'Absent (remove record)']].map(([v, l]) => `<option value="${v}" ${a && a.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="grid2"><div class="field"><label for="fi">In</label><input type="time" id="fi" value="${a ? hhmmIST(a.check_in_at) : ''}"></div>
     <div class="field"><label for="fo">Out</label><input type="time" id="fo" value="${a ? hhmmIST(a.check_out_at) : ''}"></div></div>
-    <div class="field"><label for="fn">Reason for correction</label><input id="fn"></div>
+    <div class="field"><label for="fn">Reason (optional)</label><input id="fn"></div>
     <p class="tiny muted">All corrections are recorded in the audit log.</p>
     <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn primary" id="fsave">Save</button></div>`);
   bind('#mx', 'click', closeModal, m);
   bind('#fsave', 'click', async () => {
     const note = val('fn').trim();
-    if (!note) return toast('Please enter a reason for the correction.', true);
-    const { error } = await sb.rpc('boss_fix_attendance', { p_user: uid, p_day: day, p_status: val('fs'), p_in: val('fi') || null, p_out: val('fo') || null, p_note: note });
+    const { error } = await sb.rpc('boss_fix_attendance', { p_user: uid, p_day: day, p_status: val('fs'), p_in: val('fi') || null, p_out: val('fo') || null, p_note: note || null });
     if (error) return toast(errMsg(error), true);
     closeModal(); toast('Attendance updated'); await refresh();
   }, m);
@@ -2295,7 +2294,7 @@ function reviewRegistration(p) {
   }, m);
   bind('#a_no', 'click', () => {
     const m2 = openModal(`<h2 class="h2">Request changes</h2><p class="small soft">${esc(p.name)} will be asked to correct the details and submit again.</p>
-      <div class="field"><label for="rn">What needs to change?</label><textarea id="rn" rows="3" placeholder="e.g. Please check the IFSC code."></textarea></div>
+      <div class="field"><label for="rn">What needs to change? (optional)</label><textarea id="rn" rows="3" placeholder="e.g. Please check the IFSC code."></textarea></div>
       <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn danger" id="rj">Send</button></div>`);
     bind('#mx', 'click', closeModal, m2);
     bind('#rj', 'click', async () => {
@@ -2394,7 +2393,7 @@ function recordLeave(p) {
     <div class="field"><label for="rl_b">To (last day of leave)</label><input id="rl_b" type="date"></div></div>
     <p class="small" id="rl_n"></p>
     <div class="field"><label for="rl_p">Paid leave days</label><input id="rl_p" type="number" min="0" step="1" value="0"></div>
-    <div class="field"><label for="rl_r">Reason</label><input id="rl_r" placeholder="e.g. Approved family leave"></div>
+    <div class="field"><label for="rl_r">Reason (optional)</label><input id="rl_r" placeholder="e.g. Approved family leave"></div>
     <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn primary" id="rl_s">Save</button></div>`);
   const count = () => {
     const a = val('rl_a'), b = val('rl_b'), el = document.getElementById('rl_n'); if (!el) return;
@@ -2495,7 +2494,7 @@ async function payrollPage() {
       <p class="small muted">${esc(p.name)} · ${monthLabel(ym)}</p>
       ${rowsTable([['Monthly salary', inr(p.salary)], ['Absent', m.absent], ['Unpaid leave', fmtN(m.unpaid)], ['Half days', m.halfTotal], ['Sundays counted (sandwich)', m.sandwich], ['Working days not employed', m.notEmployed], ['Deduction days', fmtN(m.payCutDays)], [`Deduction (₹${c.perDay}/day)`, inr(c.deduction)]])}
       <div class="grid2"><div class="field"><label for="p_adj">Adjustment (₹, + or −)</label><input id="p_adj" type="number" step="1" value="0"></div>
-      <div class="field"><label for="p_note">Adjustment note</label><input id="p_note" placeholder="e.g. Bonus"></div></div>
+      <div class="field"><label for="p_note">Adjustment note (optional)</label><input id="p_note" placeholder="e.g. Bonus"></div></div>
       <div class="card tight"><p>Net pay: <b id="p_net">${inr(c.net)}</b></p></div>
       <div class="grid2"><div class="field"><label for="p_on">Paid on</label><input id="p_on" type="date" value="${todayStr()}"></div>
       <div class="field"><label for="p_mode">Mode</label><select id="p_mode">${['Bank transfer', 'UPI', 'Cash', 'Cheque'].map((x) => `<option>${x}</option>`).join('')}</select></div></div>
