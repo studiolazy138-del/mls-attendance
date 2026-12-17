@@ -227,8 +227,25 @@ function getPos() {
 }
 function startWatch() {
   if (S.watchId != null || !('geolocation' in navigator)) return;
-  S.watchId = navigator.geolocation.watchPosition((p) => { S.pos = p.coords; updateGpsChip(); },
+  S.watchId = navigator.geolocation.watchPosition((p) => { S.pos = p.coords; updateGpsChip(); awayCheck(); },
     () => { S.pos = null; updateGpsChip(true); }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+}
+// checked in, not checked out, and clearly away from the office: alert the employee and the manager (once a day)
+function awayCheck() {
+  if (!S.pos || !S.me || isManager() || !S.settings || !S.data || !S.data.att || S.awayBusy) return;
+  const today = todayStr(), a = S.data.att.find((x) => x.day === today);
+  if (!a || !a.check_in_at || a.check_out_at) return;
+  const d = distM(S.pos.latitude, S.pos.longitude, S.settings.office_lat, S.settings.office_lng);
+  if (d - Math.min(S.pos.accuracy || 0, 100) <= (Number(S.settings.away_alert_m) || 50)) return;
+  const key = `mls_away_${S.me.id}_${today}`;
+  try { if (localStorage.getItem(key)) return; } catch (_) { /* ignore */ }
+  S.awayBusy = true;
+  sb.rpc('report_away', { p_lat: S.pos.latitude, p_lng: S.pos.longitude, p_acc: S.pos.accuracy || 0 }).then(({ data }) => {
+    if (data && data.alerted) {
+      try { localStorage.setItem(key, '1'); } catch (_) { /* ignore */ }
+      if (!data.again) toast('You are away from the office and have not checked out. Your manager has been notified.', true);
+    }
+  }).finally(() => { setTimeout(() => { S.awayBusy = false; }, 60000); });
 }
 function stopWatch() { if (S.watchId != null) { navigator.geolocation.clearWatch(S.watchId); S.watchId = null; } }
 function updateGpsChip(failed) {
@@ -2279,7 +2296,7 @@ function mgrToday() {
     <div class="list">${states.map(({ p, s }) => `
       <button class="item" data-person="${p.id}">
         ${s.a && s.a.in_selfie ? `<img class="thumb" data-selfie="${esc(s.a.in_selfie)}" alt="">` : `<div class="thumb">${ic(s.key === 'leave' ? 'cal' : 'user', 20)}</div>`}
-        <div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${s.a ? `In ${fmtTime(s.a.check_in_at)}${s.a.in_dist_m != null ? ` · ${s.a.in_dist_m} m` : ''}${s.a.face_verified === false ? ' · face not verified' : ''}${s.a.check_out_at ? ` · Out ${fmtTime(s.a.check_out_at)}${earlyTxt(s.a)}` : ''}` : s.key === 'leave' ? 'Approved leave' : 'Not checked in'}</p></div>
+        <div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${s.a ? `In ${fmtTime(s.a.check_in_at)}${s.a.in_dist_m != null ? ` · ${s.a.in_dist_m} m` : ''}${s.a.face_verified === false ? ' · face not verified' : ''}${s.a.check_out_at ? ` · Out ${fmtTime(s.a.check_out_at)}${earlyTxt(s.a)}` : ''}${s.a.away_alert_at && !s.a.check_out_at ? ` · <span class="c-red">away ${s.a.away_dist_m} m at ${fmtTime(s.a.away_alert_at)}</span>` : ''}` : s.key === 'leave' ? 'Approved leave' : 'Not checked in'}</p></div>
         <span class="pill ${s.color}">${esc(s.label)}</span>
       </button>`).join('') || '<p class="small muted">No employees yet.</p>'}</div>
   </main>${mgrTabs()}`);

@@ -1,8 +1,8 @@
 // MLS Attendance service worker.
 // Network-first for app files, so every update reaches phones on the next open.
-const CACHE = 'mls-shell-v13';
+const CACHE = 'mls-shell-v14';
 const FACE_CACHE = 'mls-face-v1'; // face-check library and models (versioned URL, safe to keep)
-const SHELL = ['./', 'index.html', 'styles.css?v=13', 'app.js?v=13', 'config.js?v=13',
+const SHELL = ['./', 'index.html', 'styles.css?v=14', 'app.js?v=14', 'config.js?v=14',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo-white.png'];
 
 self.addEventListener('install', (e) => {
