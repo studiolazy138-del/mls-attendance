@@ -923,6 +923,20 @@ function editNotice(n) {
 
 /* ================= shared pieces ================= */
 const STATUS = { on_time: ['On time', 'green'], late: ['Late', 'orange'], half_day: ['Half day', 'orange'] };
+// leave recorded automatically for an early check-out on that day (if any)
+const autoLeaveOf = (uid, day) => (S.data.reqs || []).find((q) => q.auto_early && q.user_id === uid && q.start_date === day && q.status === 'approved');
+function earlyTxt(a, sep = ' · ') {
+  if (!a || !a.check_out_at) return '';
+  const q = autoLeaveOf(a.user_id, a.day);
+  if (q) return `${sep}early · <span class="c-red">${q.kind === 'half_day_leave' ? 'half-day leave' : 'full-day leave'} (unpaid)</span>`;
+  return a.early_leave ? `${sep}early` : '';
+}
+function attPill(a) {
+  const q = a && autoLeaveOf(a.user_id, a.day);
+  if (q && q.kind !== 'half_day_leave') return ['Full-day leave', 'red'];
+  if (q) return ['Half-day leave', 'orange'];
+  return STATUS[a.status] || ['—', ''];
+}
 const KIND = { leave: 'Leave', half_day_leave: 'Half-day leave', emergency_leave: 'Emergency leave', late_arrival: 'Late arrival', early_leave: 'Early departure', correction: 'Attendance correction' };
 const KIND_CHIP = { leave: 'Leave', half_day_leave: 'Half day', emergency_leave: 'Emergency', late_arrival: 'Late arrival', early_leave: 'Early departure', correction: 'Missed punch' };
 const PUNCH = { in: 'Check-in', out: 'Check-out', both: 'Both' };
@@ -1079,8 +1093,10 @@ function empHome() {
     btn = `<button class="bigbtn out" id="cout">${ic('out', 34)}<strong>Check out</strong></button>`;
     if (att.review_status === 'pending') note = `<p class="small c-orange" style="text-align:center">Check-in awaiting manager review.</p>`;
   } else {
-    const [l, c] = STATUS[att.status] || ['Done', ''];
+    const [l, c] = attPill(att);
     pill = `<span class="pill ${c}">${l}</span>`;
+    const aq = autoLeaveOf(att.user_id, att.day);
+    if (aq) note = `<p class="small c-red" style="text-align:center">${esc(aq.reason)}</p>`;
     btn = `<button class="bigbtn" disabled>${ic('check', 34)}<strong>Done</strong><small>${fmtTime(att.check_in_at)} – ${fmtTime(att.check_out_at)}</small></button>`;
   }
 
@@ -1342,8 +1358,8 @@ async function empHistory() {
       <div class="stat"><b class="c-red">${m.absent + m.unpaid}</b><span>Unpaid</span></div>
     </div>
     <div class="list">${att.slice().sort((a, b) => b.day.localeCompare(a.day)).map((a) => {
-      const [l, c] = STATUS[a.status] || ['—', ''];
-      return `<div class="item"><div class="grow"><p class="name">${fmtDate(a.day)}</p><p class="tiny muted">In ${fmtTime(a.check_in_at)} · Out ${fmtTime(a.check_out_at)}${a.early_leave ? ' · early' : ''}${a.review_status === 'pending' ? ' · under review' : ''}</p></div><span class="pill ${c}">${l}</span></div>`;
+      const [l, c] = attPill(a);
+      return `<div class="item"><div class="grow"><p class="name">${fmtDate(a.day)}</p><p class="tiny muted">In ${fmtTime(a.check_in_at)} · Out ${fmtTime(a.check_out_at)}${earlyTxt(a)}${a.review_status === 'pending' ? ' · under review' : ''}</p></div><span class="pill ${c}">${l}</span></div>`;
     }).join('') || '<p class="small muted">No records for this month.</p>'}</div>
   </main>${empTabs()}`);
   bindMonthNav(empHistory);
@@ -2098,7 +2114,7 @@ const nameOf = (id) => (S.data.people.find((p) => p.id === id) || {}).name || 'U
 function todayState(p) {
   const today = todayStr(), a = S.data.todayAtt.find((x) => x.user_id === p.id);
   const lv = S.data.reqs.find((q) => q.user_id === p.id && LEAVE_KINDS.includes(q.kind) && q.status === 'approved' && q.start_date <= today && q.end_date >= today);
-  if (a && a.status) return { a, key: a.status, label: a.review_status === 'pending' ? 'Review' : STATUS[a.status][0], color: a.review_status === 'pending' ? 'accent' : STATUS[a.status][1] };
+  if (a && a.status) { const [l, c] = attPill(a); return { a, key: autoLeaveOf(a.user_id, a.day) && l === 'Full-day leave' ? 'leave' : a.status, label: a.review_status === 'pending' ? 'Review' : l, color: a.review_status === 'pending' ? 'accent' : c }; }
   if (lv) return { key: 'leave', label: lv.kind === 'half_day_leave' ? (lv.half === 'first' ? 'Half day (1st)' : 'Half day (2nd)') : 'On leave', color: 'blue' };
   const late = nowMin() > tmin(S.settings.late_after);
   return { key: 'absent', label: late ? 'Not in' : 'Not yet', color: late ? 'red' : '' };
@@ -2263,7 +2279,7 @@ function mgrToday() {
     <div class="list">${states.map(({ p, s }) => `
       <button class="item" data-person="${p.id}">
         ${s.a && s.a.in_selfie ? `<img class="thumb" data-selfie="${esc(s.a.in_selfie)}" alt="">` : `<div class="thumb">${ic(s.key === 'leave' ? 'cal' : 'user', 20)}</div>`}
-        <div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${s.a ? `In ${fmtTime(s.a.check_in_at)}${s.a.in_dist_m != null ? ` · ${s.a.in_dist_m} m` : ''}${s.a.face_verified === false ? ' · face not verified' : ''}${s.a.check_out_at ? ` · Out ${fmtTime(s.a.check_out_at)}${s.a.early_leave ? ' (early)' : ''}` : ''}` : s.key === 'leave' ? 'Approved leave' : 'Not checked in'}</p></div>
+        <div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${s.a ? `In ${fmtTime(s.a.check_in_at)}${s.a.in_dist_m != null ? ` · ${s.a.in_dist_m} m` : ''}${s.a.face_verified === false ? ' · face not verified' : ''}${s.a.check_out_at ? ` · Out ${fmtTime(s.a.check_out_at)}${earlyTxt(s.a)}` : ''}` : s.key === 'leave' ? 'Approved leave' : 'Not checked in'}</p></div>
         <span class="pill ${s.color}">${esc(s.label)}</span>
       </button>`).join('') || '<p class="small muted">No employees yet.</p>'}</div>
   </main>${mgrTabs()}`);
@@ -2282,7 +2298,7 @@ async function openPersonDay(uid, day) {
       <p class="small">Face: ${a.face_verified ? `verified${a.face_distance != null ? ` (score ${(1 - a.face_distance).toFixed(2)})` : ''}` : 'not verified'}</p>
       ${a.review_reason ? `<p class="small">Reason: ${esc(a.review_reason)}</p>` : ''}
       <p class="small">In: ${fmtTime(a.check_in_at)}${a.in_dist_m != null ? ` · ${a.in_dist_m} m from office` : ''}</p>
-      <p class="small">Out: ${fmtTime(a.check_out_at)}${a.out_dist_m != null ? ` · ${a.out_dist_m} m` : ''}${a.early_leave ? ' · <span class="c-orange">early</span>' : ''}</p>
+      <p class="small">Out: ${fmtTime(a.check_out_at)}${a.out_dist_m != null ? ` · ${a.out_dist_m} m` : ''}${earlyTxt(a) || ''}</p>
       ${a.in_lat ? `<a class="small" target="_blank" rel="noopener" href="https://maps.google.com/?q=${a.in_lat},${a.in_lng}">View check-in location</a>` : ''}
       ${a.note ? `<p class="small c-accent">Note: ${esc(a.note)}</p>` : ''}</div>` : '<p class="muted">No record for this day.</p>'}
     <button class="btn ghost" id="fix">Correct attendance</button>`);
@@ -2720,7 +2736,7 @@ function openPersonMonth(uid) {
     ${calendarHtml(ym, m.days)}
     <div class="list">${days.map((s) => { const a = att.find((x) => x.day === s); const k = m.days[s];
       const lab = { on_time: ['On time', 'green'], late: ['Late', 'orange'], half_day: ['Half day', 'orange'], leave: ['Leave', 'blue'], absent: ['Absent', 'red'], pending: ['Today', ''], pre: ['Before app start', ''] }[k] || [k, ''];
-      return `<button class="item" data-day="${s}"><div class="grow"><p class="name">${fmtDate(s)}</p><p class="tiny muted">${a ? `In ${fmtTime(a.check_in_at)} · Out ${fmtTime(a.check_out_at)}${a.early_leave ? ' · early' : ''}` : ''}</p></div><span class="pill ${lab[1]}">${lab[0]}</span></button>`; }).join('')}</div>`);
+      return `<button class="item" data-day="${s}"><div class="grow"><p class="name">${fmtDate(s)}</p><p class="tiny muted">${a ? `In ${fmtTime(a.check_in_at)} · Out ${fmtTime(a.check_out_at)}${earlyTxt(a)}` : ''}</p></div><span class="pill ${lab[1]}">${lab[0]}</span></button>`; }).join('')}</div>`);
   bind('#mx', 'click', closeModal, md);
   bind('[data-day]', 'click', (e) => openPersonDay(uid, e.currentTarget.dataset.day), md);
 }
