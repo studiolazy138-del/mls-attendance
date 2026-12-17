@@ -147,6 +147,7 @@ const ERR = {
   REASON_SHORT: 'Please give a reason of at least 20 characters.',
   CONFIRM_TEXT: 'Type RESIGN in capital letters to confirm.',
   RESIGNATION_EXISTS: 'You already have an active resignation.',
+  NOTICE_EXISTS: 'This employee already has a resignation or notice period. Check Approvals or their Team page.',
   CANNOT_WITHDRAW: 'This resignation can no longer be withdrawn.',
   DATE_PAST: 'Please choose a future date.',
   DATE_ORDER: 'The end date must be on or after the start date.',
@@ -402,6 +403,7 @@ async function start() {
     if (S.state && !S.state.allowed && pr.data && ['new', 'rejected'].includes(S.state.status)) { S.me = pr.data; return registrationForm(); }
     if (S.state && !S.state.allowed && pr.data && S.state.status === 'pending') { S.me = pr.data; return registrationPending(); }
     if (!S.state || !S.state.allowed || !pr.data) return renderBlocked('Your account is not active. Please contact your manager.');
+    if (S.state.exited) { S.me = pr.data; S.settings = st.data; S.holidays = hol.data || []; return exitScreen(); }
     if (S.state.device === 'mismatch') return renderBlocked(isManagerRole(pr.data) ? 'Your account is already active on 2 devices. Sign out on one of them or reset devices in Supabase.' : 'This account is registered on another device. Ask your manager to reset your device, then sign in again.');
     S.me = pr.data; S.settings = st.data; S.holidays = hol.data || [];
     if (tm.data) { const srv = Date.parse(String(tm.data).replace(' ', 'T').slice(0, 19) + '+05:30'); if (!isNaN(srv)) S.offset = srv - Date.now(); }
@@ -422,6 +424,7 @@ async function start() {
 const isManagerRole = (p) => p && p.role === 'manager';
 
 async function refresh() {
+  if (S.state && S.state.exited) return exitScreen();
   try { isManager() ? await loadManager() : await loadEmployee(); }
   catch (e) {
     if (e && (e.message === 'ONBOARD' || e.message === 'BLOCKED')) return;
@@ -591,7 +594,9 @@ function keyRulesHtml() {
       `Check in by <b>${fmtT(st.late_after)}</b> to be on time. Check-in after that is <b>late</b>.`,
       `Check-in after <b>${fmtT(st.halfday_after)}</b> is recorded as a <b>half day</b>.`,
       `Every <b>${st.lates_per_halfday || 3} late marks</b> in a month count as <b>one half day</b>.`,
-      'Leaving early must be informed through the app (Early departure).'
+      'Leaving early must be informed through the app (Early departure).',
+      `Check-out before <b>${fmtT(st.early_full_before || '14:00')}</b> = <b>full-day unpaid leave</b>. Before <b>${fmtT(st.early_half_before || '17:30')}</b> = <b>half-day unpaid leave</b>.`,
+      `Leaving early after ${fmtT(st.early_half_before || '17:30')}: <b>2 times a month</b> are allowed. The <b>3rd time</b> counts as <b>one half day</b>.`
     ]],
     ['Check-in', 'pin', [
       `Check in and check out <b>at the office only</b> (within ${st.radius_m || 100} m), with a selfie.`,
@@ -784,7 +789,7 @@ const LEAVE_KINDS = ['leave', 'half_day_leave', 'emergency_leave'];
 function computeMonth(ym, att, reqs, since, until) {
   const st = S.settings, today = todayStr(), nm = nowMin();
   const r = { working: 0, present: 0, on_time: 0, late: 0, half: 0, paid: 0, unpaid: 0, absent: 0, earlyNoInfo: 0, sandwich: 0, notEmployed: 0, halfLeave: 0,
-    pre: 0, lateRules: 0, trialAbsent: 0, trialHalf: 0, days: {} };
+    pre: 0, lateRules: 0, earlyRules: 0, trialAbsent: 0, trialHalf: 0, days: {} };
   // trial: days before rules_start are recorded but carry no penalty; days before tracking_start were not tracked in the app
   const rulesStart = st.rules_start || '', trackStart = st.tracking_start || '';
   const trialDay = (s) => !!rulesStart && s < rulesStart;
@@ -804,8 +809,8 @@ function computeMonth(ym, att, reqs, since, until) {
   // a working day the person was away for the whole day (leave or absence)
   const awayAllDay = (s) => {
     if (s > today || !isWorking(s) || !employed(s)) return false;
-    const a = am[s]; if (a && a.status) return false;
     if (leave[s] && leave[s].full) return true;
+    const a = am[s]; if (a && a.status) return false;
     return s < today && s >= lo && s <= hi;
   };
   for (let d = 1; d <= monthDays(ym); d++) {
@@ -819,20 +824,23 @@ function computeMonth(ym, att, reqs, since, until) {
     }
     r.working++;
     const a = am[s], lv = leave[s];
-    if (a && a.status) {
+    if (lv && lv.full) { r.paid += lv.paid; r.unpaid += 1 - lv.paid; r.days[s] = 'leave'; }
+    else if (a && a.status) {
       r.present++;
       if (a.status === 'half_day') r[trialDay(s) ? 'trialHalf' : 'half']++; else r[a.status]++;
       if (a.status === 'late' && !trialDay(s)) r.lateRules++;
       if (a.early_leave && !a.informed) r.earlyNoInfo++;
+      // early check-out without any leave that day: 2 allowed per month, every 3rd counts as a half day (from rules_start)
+      if (a.early_leave && a.check_out_at && !lv && !trialDay(s)) r.earlyRules++;
       r.days[s] = a.status;
       if (lv && lv.half) { r.halfLeave++; if (lv.paid) r.paid += 0.5; else r.unpaid += 0.5; }
-    } else if (lv && lv.full) { r.paid += lv.paid; r.unpaid += 1 - lv.paid; r.days[s] = 'leave'; }
-    else if (trackStart && s < trackStart) { r.present++; r.pre++; r.days[s] = 'pre'; }
+    } else if (trackStart && s < trackStart) { r.present++; r.pre++; r.days[s] = 'pre'; }
     else if (s < today || nm > tmin(st.end_time)) { r[trialDay(s) ? 'trialAbsent' : 'absent']++; r.days[s] = 'absent'; }
     else r.days[s] = 'pending';
   }
   r.latePenalty = Math.floor(r.lateRules / st.lates_per_halfday);
-  r.halfTotal = r.half + r.latePenalty;
+  r.earlyPenalty = Math.floor(r.earlyRules / (Number(st.earlies_per_halfday) || 3));
+  r.halfTotal = r.half + r.latePenalty + r.earlyPenalty;
   r.cutDays = Math.round((r.absent + r.unpaid + r.sandwich + 0.5 * r.halfTotal) * 10) / 10;
   r.payCutDays = Math.round((r.cutDays + r.notEmployed) * 10) / 10;
   return r;
@@ -1022,6 +1030,7 @@ async function loadEmployee() {
   S.data.payslips = ps.data || []; S.data.changes = pc.data || [];
   if (me.data) S.me = me.data;
   if (ss.data) S.state = ss.data;
+  if (S.state && S.state.exited) { exitScreen(); throw new Error('BLOCKED'); }
   if (S.state && !S.state.allowed) { start(); throw new Error('BLOCKED'); }
   if (S.state.device === 'mismatch') { renderBlocked('This account is registered on another device. Ask your manager to reset your device, then sign in again.'); throw new Error('BLOCKED'); }
   if (S.onboarding) throw new Error('ONBOARD');
@@ -1087,7 +1096,7 @@ function empHome() {
   const toSign = lastMonthToSign();
   if (toSign) banners.push(`<button class="item unread" id="sign">${ic('sign')}<span class="grow"><span class="name">${monthLabel(toSign)} summary is ready</span><span class="tiny muted">Review and sign</span></span>${ic('right', 18)}</button>`);
   if (resign && resign.letter_issued_at) banners.push(`<button class="item" data-go-resign>${ic('doc')}<span class="grow"><span class="name">Experience letter issued</span><span class="tiny muted">Tap to download</span></span>${ic('right', 18)}</button>`);
-  else if (resign) banners.push(`<div class="card tight"><p class="small soft">Your last working day is ${fmtLong(resign.final_last_day)}.</p></div>`);
+  else if (resign && !ended) banners.push(noticeCard(resign));
 
   mount(`<main class="screen">
     <div class="between">
@@ -1110,7 +1119,7 @@ function empHome() {
     </div>
     ${inProbation(S.me) ? `<p class="tiny muted">On probation until ${fmtLong(S.me.probation_until)}. Paid leave starts after probation.</p>` : ''}
     ${m.sandwich ? `<p class="small c-orange">${m.sandwich} Sunday${m.sandwich > 1 ? 's' : ''} counted under the sandwich rule this month.</p>` : ''}
-    ${m.halfTotal ? `<p class="small c-orange">${m.halfTotal} half day${m.halfTotal > 1 ? 's' : ''} this month${m.latePenalty ? ` (${m.latePenalty} from late arrivals)` : ''}.</p>` : ''}
+    ${m.halfTotal ? `<p class="small c-orange">${m.halfTotal} half day${m.halfTotal > 1 ? 's' : ''} this month${m.latePenalty || m.earlyPenalty ? ` (${[m.latePenalty ? `${m.latePenalty} from late arrivals` : '', m.earlyPenalty ? `${m.earlyPenalty} from leaving early` : ''].filter(Boolean).join(', ')})` : ''}.</p>` : ''}
   </main>${empTabs()}`);
 
   const tick = () => { const p = istParts(nowMs()); const el = document.getElementById('clk'); if (el) el.textContent = `${((p.hh + 11) % 12) + 1}:${pad(p.mm)} ${p.hh >= 12 ? 'PM' : 'AM'}`; };
@@ -1385,7 +1394,7 @@ async function summaryPage(ym, fromList) {
   const m = await summaryData(ym);
   if (!S.page) return;
   const s = (S.data.signoffs || []).find((x) => x.month.slice(0, 7) === ym);
-  const rows = [['Working days', m.working], ['Present', m.present], ['On time', m.on_time], ['Late arrivals', m.late], ['Half days', `${m.halfTotal}${m.latePenalty ? ` (incl. ${m.latePenalty} for late arrivals)` : ''}`],
+  const rows = [['Working days', m.working], ['Present', m.present], ['On time', m.on_time], ['Late arrivals', m.late], ['Half days', `${m.halfTotal}${m.latePenalty ? ` (incl. ${m.latePenalty} for late arrivals)` : ''}${m.earlyPenalty ? ` (incl. ${m.earlyPenalty} for leaving early)` : ''}`],
     ['Paid leave', m.paid], ['Unpaid leave', m.unpaid], ['Absent without leave', m.absent], ['Early departures (not informed)', m.earlyNoInfo], ['Deduction days', m.cutDays]];
   mountPage(`${pageHead(monthLabel(ym))}
     <div class="tablebox"><table class="table"><tbody>${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${v}</b></td></tr>`).join('')}</tbody></table></div>
@@ -1536,6 +1545,151 @@ function bindNotify(rerender) {
     if (error) { toast(errMsg(error), true); e.currentTarget.disabled = false; return; }
     toast('Test sent. It should arrive within a minute — you can close the app to check.');
   });
+}
+
+
+/* ================= notice period and exit ================= */
+function finalSalaryDate(last) {
+  const [y, m] = last.split('-').map(Number);
+  return `${m === 12 ? y + 1 : y}-${pad(m === 12 ? 1 : m + 1)}-${pad(Math.min(28, Number(S.settings && S.settings.salary_day) || 10))}`;
+}
+function noticeCard(r) {
+  const left = daysBetween(todayStr(), r.final_last_day);
+  return `<div class="card warn"><p class="eyebrow c-accent">Notice period</p>
+    <p><b>Last working day: ${fmtLong(r.final_last_day)}</b><span class="small soft"> · ${left > 0 ? `${left} day${left > 1 ? 's' : ''} left` : 'today'}</span></p>
+    <p class="small soft" style="margin-top:8px">What you will receive</p>
+    <p class="small">• Final salary on <b>${fmtLong(finalSalaryDate(r.final_last_day))}</b><br>• All your payslips, ready to download in the app<br>• Experience letter within 7 days after your last working day, once the handover is complete<br>• Your offer letter has already been sent to your email</p>
+    <p class="tiny muted" style="margin-top:8px">Before your last day, please hand over your project files and work status, passwords and access, and studio equipment.</p></div>`;
+}
+async function exitScreen() {
+  stopWatch(); clearInterval(S.clock); closeModal(); applyFestival(); S.page = null;
+  $app.innerHTML = `<div class="center"><div class="spinner"></div></div>`;
+  const uid = S.me.id;
+  const [rs, ps] = await Promise.all([
+    sb.from('resignations').select('*').eq('user_id', uid).eq('status', 'accepted').order('id', { ascending: false }),
+    sb.from('payslips').select('*').eq('user_id', uid).order('month', { ascending: false })
+  ]);
+  const r = (rs.data || [])[0], slips = ps.data || [];
+  const last = S.state.last_day || (r && r.final_last_day) || S.me.removed_on;
+  const salDay = S.state.salary_date || finalSalaryDate(last);
+  const finalSlip = slips.find((x) => x.month.slice(0, 7) === last.slice(0, 7));
+  $app.innerHTML = `<main class="screen plain">
+    <div class="col" style="gap:10px;padding-top:24px">
+      <p class="eyebrow">Mr Lazy Studio</p>
+      <h1 class="title">Thank you, ${esc(firstName(S.me.name))} 💐</h1>
+      <p class="soft">Your last working day was ${fmtLong(last)}. Thank you for your time, effort and good work with us. We wish you all the very best for what comes next.</p>
+    </div>
+    <div class="card info"><p class="eyebrow">Final salary</p>
+      <p>${finalSlip ? `Paid on <b>${fmtLong(finalSlip.paid_on)}</b> · ${inr(finalSlip.net)}` : `Will be paid on <b>${fmtLong(salDay)}</b>`}</p></div>
+    <p class="eyebrow">Your documents</p>
+    <div class="list">${slips.map((x) => `<div class="item"><div class="grow"><p class="name">Payslip · ${monthLabel(x.month.slice(0, 7))}</p><p class="tiny muted">${inr(x.net)} · paid ${fmtDate(x.paid_on)}</p></div><button class="btn ghost small" data-slip="${x.id}">${ic('down', 16)}PDF</button></div>`).join('') || '<p class="small muted">No payslips yet.</p>'}</div>
+    ${r ? (r.letter_issued_at
+      ? `<div class="card good"><p class="eyebrow">Experience letter</p><p class="small">Ref. ${esc(r.letter_no)}</p><button class="btn primary" id="dlx">${ic('down', 18)}Download experience letter</button></div>`
+      : `<div class="card tight"><p class="eyebrow">Experience letter</p><p class="small soft">It will be ready within 7 days of your last working day (by ${fmtLong(addDays(last, 7))}), once the handover is confirmed. You will get an email when it is issued.</p></div>`) : ''}
+    <div class="card tight"><p class="eyebrow">Offer letter</p><p class="small soft">Your offer letter was sent to your email earlier. Open that email to print it or save it as a PDF.</p></div>
+    <p class="tiny muted">About 10 days after your final salary is paid, all these documents will also be emailed to ${esc(S.me.email || 'you')}, and your account will then be removed from the app.</p>
+    <button class="btn ghost" id="lo">Sign out</button>
+  </main>`;
+  bind('[data-slip]', 'click', (e) => { const x = slips.find((y) => y.id === +e.currentTarget.dataset.slip); withBusy(e.currentTarget, () => payslipPdf([x], S.me)); });
+  bind('#dlx', 'click', (e) => withBusy(e.currentTarget, () => experienceLetterPdf(S.me, r)));
+  bind('#lo', 'click', () => sb.auth.signOut({ scope: 'local' }));
+}
+function startNotice(p) {
+  const days = Number(S.settings.notice_days) || 30;
+  const m = openModal(`<h2 class="h2">Start notice period</h2>
+    <p class="small soft">${esc(firstName(p.name))} will see the notice period in the app with the last working day and the documents they will receive, and will get an email.</p>
+    <div class="field"><label for="nt_d">Last working day</label><input id="nt_d" type="date" min="${todayStr()}" value="${addDays(todayStr(), days)}"></div>
+    <div class="field"><label for="nt_n">Note (optional)</label><input id="nt_n" placeholder="e.g. Discussed in person"></div>
+    <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn danger" id="nt_go">Start notice</button></div>`);
+  bind('#mx', 'click', closeModal, m);
+  bind('#nt_go', 'click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const { error } = await sb.rpc('start_notice', { p_user: p.id, p_last_day: val('nt_d'), p_note: val('nt_n').trim() || null });
+    if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+    closeModal(); toast(`Notice period started. ${firstName(p.name)} has been notified.`); await refresh(); openPage(() => employeePage(p.id));
+  }, m);
+}
+function cancelNotice(p) {
+  const m = openModal(`<h2 class="h2">Cancel notice period?</h2>
+    <p class="small soft">${esc(firstName(p.name))} stays in the team and will be notified.</p>
+    <div class="grid2"><button class="btn ghost" id="mx">Keep</button><button class="btn primary" id="cn_go">Cancel notice</button></div>`);
+  bind('#mx', 'click', closeModal, m);
+  bind('#cn_go', 'click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const { error } = await sb.rpc('cancel_notice', { p_user: p.id });
+    if (error) { toast(errMsg(error), true); b.disabled = false; return; }
+    closeModal(); toast('Notice period cancelled.'); await refresh(); openPage(() => employeePage(p.id));
+  }, m);
+}
+function exitPlanCard(p, slips) {
+  const ld = lastDayOf(p.id), today = todayStr();
+  if (!ld) return '';
+  const fin = (slips || []).find((x) => x.month.slice(0, 7) === ld.slice(0, 7));
+  const when = fin ? `on <b>${fmtLong(addDays(fin.paid_on, 10))}</b> (10 days after the final salary)` : '10 days after the final salary is marked paid';
+  return `<div class="card tight"><p class="eyebrow">After the last day</p><p class="small soft">${ld < today ? `${esc(firstName(p.name))} only sees a thank-you screen with their payslips and experience letter.` : `From ${fmtLong(addDays(ld, 1))}, ${esc(firstName(p.name))} will only see a thank-you screen with their payslips and experience letter.`}
+    Their documents are emailed to them and their data is removed from the app ${when}. An archive copy (payslips, attendance summary, experience letter) stays under Team → Archived.</p></div>`;
+}
+async function attendanceSummaryPdf(p, slips, last) {
+  const [J, logo] = await Promise.all([loadPdf(), logoUrl()]);
+  const doc = new J({ unit: 'mm', format: 'a4' });
+  pdfHeader(doc, logo, 'ATTENDANCE SUMMARY', p.name);
+  let y = 50;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(60, 60, 60);
+  doc.text(`${p.name}${p.job_title ? ' · ' + p.job_title : ''}`, 20, y); y += 6;
+  doc.text(`Employed ${p.joined_on || joinDay(p) ? fmtLong(p.joined_on || joinDay(p)) : '-'} to ${last ? fmtLong(last) : 'present'}`, 20, y); y += 12;
+  const cols = [['Month', 20], ['Working', 58], ['Present', 78], ['Paid lv', 98], ['Unpaid', 116], ['Absent', 134], ['Half', 152], ['Net pay', 190]];
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(22, 22, 26);
+  cols.forEach(([h, x], i) => doc.text(h, x, y, i === cols.length - 1 ? { align: 'right' } : undefined));
+  y += 3; doc.setDrawColor(200, 200, 200); doc.line(20, y, 190, y); y += 6;
+  doc.setFont('helvetica', 'normal');
+  slips.slice().sort((a, b) => a.month.localeCompare(b.month)).forEach((x) => {
+    const sm = x.summary || {};
+    const v = [monthLabel(x.month.slice(0, 7)), sm.working ?? '-', sm.present ?? '-', sm.paid_leave ?? '-', sm.unpaid_leave ?? '-', sm.absent ?? '-', sm.half_days ?? '-', rsAmt(x.net)];
+    cols.forEach(([, cx], i) => doc.text(String(v[i]), cx, y, i === cols.length - 1 ? { align: 'right' } : undefined));
+    y += 7; if (y > 270) { doc.addPage(); y = 30; }
+  });
+  if (!slips.length) { doc.text('No payslips were issued.', 20, y); }
+  doc.setDrawColor(220, 220, 220); doc.line(14, 280, 196, 280);
+  doc.setFontSize(8.5); doc.setTextColor(120, 120, 120);
+  doc.text('Mr Lazy Studio · mrlazystudio.in', 14, 286); doc.text('Archive copy', 196, 286, { align: 'right' });
+  return doc.output('blob');
+}
+async function buildExitArchive(uid) {
+  const p = (S.data.people || []).find((x) => x.id === uid); if (!p) return;
+  const [sl, rs] = await Promise.all([
+    sb.from('payslips').select('*').eq('user_id', uid).order('month'),
+    sb.from('resignations').select('*').eq('user_id', uid).eq('status', 'accepted').order('id', { ascending: false })
+  ]);
+  if (sl.error) throw sl.error;
+  const slips = sl.data || [], r = (rs.data || [])[0], safe = p.name.replace(/[^A-Za-z0-9 ]/g, '').trim();
+  const files = [];
+  const put = async (name, blob, label) => {
+    const path = `${uid}/${name}`;
+    const up = await sb.storage.from('archive').upload(path, blob, { contentType: 'application/pdf', upsert: true });
+    if (up.error) throw up.error;
+    files.push({ name, path, label });
+  };
+  if (slips.length) await put(`Payslips ${safe}.pdf`, await payslipPdf(slips, p, true), 'Payslips');
+  await put(`Attendance Summary ${safe}.pdf`, await attendanceSummaryPdf(p, slips, lastDayOf(uid)), 'Attendance summary');
+  if (r && r.letter_issued_at) await put(`Experience Letter ${safe}.pdf`, await experienceLetterPdf(p, r, true), 'Experience letter');
+  const { error } = await sb.rpc('save_exit_archive', { p_user: uid, p_files: files });
+  if (error) throw error;
+}
+async function syncExitArchives() {
+  if (S.archiving) return; S.archiving = true;
+  try {
+    const ar = await sb.from('exit_archives').select('*').order('last_day', { ascending: false });
+    if (!ar.error) S.data.archives = ar.data || [];
+    const { data, error } = await sb.rpc('exit_archive_needed');
+    if (error) throw error;
+    for (const row of data || []) await buildExitArchive(row.user_id);
+  } catch (e) { console.warn('archive', e); }
+  finally { S.archiving = false; }
+}
+async function openArchiveFile(path) {
+  const { data, error } = await sb.storage.from('archive').createSignedUrl(path, 600);
+  if (error) return toast(errMsg(error), true);
+  window.open(data.signedUrl, '_blank');
 }
 
 /* ================= PDFs (payslip, experience letter) ================= */
@@ -1808,14 +1962,15 @@ function payslipPage(doc, logo, x, p) {
   put('This is a computer-generated payslip and does not require a signature.', L, 281, { size: 7.5, color: MUTE });
   put('MR. LAZY STUDIO  ·  MRLAZYSTUDIO.IN', R, 281, { size: 6.8, bold: true, cs: 1.6, align: 'right' });
 }
-async function payslipPdf(list, personOf) {
+async function payslipPdf(list, personOf, asBlob) {
   const [J, logo] = await Promise.all([loadPdf(), logoInk()]);
   const doc = new J({ unit: 'mm', format: 'a4' });
   list.forEach((x, i) => { if (i) doc.addPage(); payslipPage(doc, logo, x, typeof personOf === 'function' ? personOf(x.user_id) : personOf); });
   const one = list.length === 1 ? list[0] : null;
+  if (asBlob) return doc.output('blob');
   savePdf(doc, one ? `Payslip ${one.employee_name.replace(/[^A-Za-z0-9 ]/g, '')} ${monthLabel(one.month.slice(0, 7))}.pdf` : `MLS Payslips ${monthLabel(list[0].month.slice(0, 7))}.pdf`);
 }
-async function experienceLetterPdf(p, r) {
+async function experienceLetterPdf(p, r, asBlob) {
   const [J, logo] = await Promise.all([loadPdf(), logoUrl()]);
   const doc = new J({ unit: 'mm', format: 'a4' });
   pdfHeader(doc, logo, 'EXPERIENCE LETTER', r.letter_no || '');
@@ -1830,7 +1985,9 @@ async function experienceLetterPdf(p, r) {
   const fn = firstName(p.name);
   const paras = [
     `This is to certify that ${p.name} was employed with Mr Lazy Studio as ${p.job_title || 'a team member'} from ${fmtLong(p.joined_on || joinDay(p))} to ${fmtLong(r.final_last_day)}.`,
-    `${fn} resigned from the studio, and the last working day was ${fmtLong(r.final_last_day)}. All exit formalities, including the handover of work, access and studio equipment, have been completed.`,
+    r.initiated_by === 'manager'
+      ? `${fn}'s employment with the studio ended on ${fmtLong(r.final_last_day)}, after the notice period. All exit formalities, including the handover of work, access and studio equipment, have been completed.`
+      : `${fn} resigned from the studio, and the last working day was ${fmtLong(r.final_last_day)}. All exit formalities, including the handover of work, access and studio equipment, have been completed.`,
     `We thank ${fn} for the contribution made to Mr Lazy Studio and wish ${fn} every success in future endeavours.`
   ];
   paras.forEach((t) => { const lines = doc.splitTextToSize(t, 170); doc.text(lines, 20, y, { lineHeightFactor: 1.6 }); y += lines.length * 7.4 + 6; });
@@ -1842,6 +1999,7 @@ async function experienceLetterPdf(p, r) {
   doc.setDrawColor(220, 220, 220); doc.line(14, 280, 196, 280);
   doc.setFontSize(8.5); doc.setTextColor(120, 120, 120);
   doc.text('Mr Lazy Studio · mrlazystudio.in', 14, 286); doc.text(`Ref. ${r.letter_no}`, 196, 286, { align: 'right' });
+  if (asBlob) return doc.output('blob');
   savePdf(doc, `Experience Letter ${p.name.replace(/[^A-Za-z0-9 ]/g, '')}.pdf`);
 }
 
@@ -1918,6 +2076,7 @@ async function loadManager() {
   // current team: approved, active and not past their last working day
   S.data.team = S.data.employees.filter((x) => x.active && !(lastDayOf(x.id) && lastDayOf(x.id) < today2) && !(x.joined_on && x.joined_on > today2));
   S.data.registrations = p.data.filter((x) => x.role === 'employee' && x.status === 'pending');
+  syncExitArchives();
 }
 // employees who worked at any point in the month
 function monthStaff(ym) {
@@ -2322,14 +2481,19 @@ async function employeePage(uid) {
       <div class="card tight"><p class="small">Device: ${p.devices && p.devices.length ? 'registered' : 'not registered'} · Face: ${f ? f.status : 'not registered'}</p>
         <div class="grid2">${p.devices && p.devices.length ? `<button class="btn ghost small" id="rdev">Reset device</button>` : '<span></span>'}${f ? `<button class="btn ghost small" id="rface">Reset face</button>` : '<span></span>'}</div></div>
       ${r && r.status === 'accepted' ? exitCard(r) : ''}
+      ${!r && !p.removed_on && !(ld && ld < today) ? `<button class="btn ghost small" id="notice">${ic('brief', 16)}Start notice period</button>` : ''}
+      ${r && r.status === 'accepted' && !r.letter_issued_at && r.final_last_day >= today ? `<button class="btn ghost small" id="cnotice">Cancel notice period</button>` : ''}
+      ${exitPlanCard(p, slips)}
       <p class="eyebrow">Payslips</p>
       <div class="list">${(slips || []).map((x) => `<div class="item"><div class="grow"><p class="name">${monthLabel(x.month.slice(0, 7))}</p><p class="tiny muted">${inr(x.net)} · paid ${fmtDate(x.paid_on)} · ${esc(x.pay_mode)}</p></div><button class="btn ghost small" data-slip="${x.id}">${ic('down', 16)}PDF</button></div>`).join('') || '<p class="small muted">No payslips yet.</p>'}</div>
       ${p.removed_on
-        ? `<div class="card bad"><p class="small"><b>Removed from the team.</b> Last working day: ${fmtLong(p.removed_on)}.${p.removed_reason ? ` Reason: ${esc(p.removed_reason)}.` : ''} This person cannot use the app. Their records are kept.</p></div>
+        ? `<div class="card bad"><p class="small"><b>Removed from the team.</b> Last working day: ${fmtLong(p.removed_on)}.${p.removed_reason ? ` Reason: ${esc(p.removed_reason)}.` : ''} After this date they only see a thank-you screen with their documents.</p></div>
            <button class="btn ghost" id="restore">Restore to team</button>`
         : `<button class="btn danger" id="remove">Remove from team</button>`}`);
     bind('#back', 'click', () => openPage(teamPage));
     bind('#remove', 'click', () => removeEmployee(p));
+    bind('#notice', 'click', () => startNotice(p));
+    bind('#cnotice', 'click', () => cancelNotice(p));
     bind('#restore', 'click', async (e) => {
       e.currentTarget.disabled = true;
       const { error } = await sb.rpc('restore_employee', { p_user: uid });
@@ -2373,7 +2537,7 @@ function exitCard(r) {
 }
 function removeEmployee(p) {
   const m = openModal(`<h2 class="h2">Remove ${esc(p.name)}?</h2>
-    <p class="small soft">They will be signed out and will no longer be able to use the app. Their attendance, leave and payslip records are kept, and they still appear in reports and payroll up to their last working day. You can restore them later.</p>
+    <p class="small soft">After the last working day they only see a thank-you screen with their payslips and documents, and they still appear in reports and payroll up to that day. 10 days after their final salary is marked paid, their documents are emailed to them, an archive copy is kept, and the rest of their data is removed from the app. Until then you can restore them.</p>
     <div class="field"><label for="rm_d">Last working day</label><input id="rm_d" type="date" value="${todayStr()}"></div>
     <div class="field"><label for="rm_r">Reason (optional)</label><input id="rm_r" placeholder="e.g. Contract ended"></div>
     <div class="grid2"><button class="btn ghost" id="mx">Cancel</button><button class="btn danger" id="rm_go">Remove</button></div>`);
@@ -2606,10 +2770,13 @@ function teamPage() {
         <div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.job_title || '')}${p.joined_on ? ` · since ${fmtDate(p.joined_on, { month: 'short', year: 'numeric' })}` : ''}</p></div>
         ${left ? `<span class="pill">Left</span>` : ld ? `<span class="pill red">Leaving</span>` : inProbation(p) ? '<span class="pill orange">Probation</span>' : ''}</button>`; }).join('') || '<p class="small muted">No employees yet.</p>'}</div>
     ${removed.length ? `<p class="eyebrow">Removed</p><div class="list">${removed.map((p) => `<button class="item" data-emp="${p.id}"><div class="thumb">${ic('user', 20)}</div><div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.job_title || '')} · last day ${fmtDate(p.removed_on)}</p></div><span class="pill">Removed</span></button>`).join('')}</div>` : ''}
+    ${(S.data.archives || []).filter((a) => a.purged_at).length ? `<p class="eyebrow">Archived</p><div class="list">${(S.data.archives || []).filter((a) => a.purged_at).map((a) => `<div class="item"><div class="grow"><p class="name">${esc(a.name)}</p><p class="tiny muted">${esc(a.job_title || '')}${a.last_day ? ` · last day ${fmtDate(a.last_day)}` : ''} · data removed ${fmtDate(String(a.purged_at).slice(0, 10))}</p>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">${(a.files || []).map((f) => `<button class="btn ghost small" data-arch="${esc(f.path)}">${ic('down', 14)}${esc(f.label || f.name)}</button>`).join('')}</div></div></div>`).join('')}</div>` : ''}
     ${others.length ? `<p class="eyebrow">Registration not completed</p><div class="list">${others.map((p) => `<div class="item"><div class="grow"><p class="name">${esc(p.name)}</p><p class="tiny muted">${esc(p.email)} · ${p.status === 'rejected' ? 'sent back for changes' : 'has not submitted the form yet'}</p></div></div>`).join('')}</div>` : ''}
     <div class="card tight"><p class="small soft"><b>Adding a new employee:</b> ask them to install the app and tap “Continue with Google”. They fill in their details and appear here for your approval.</p></div>`);
   fillSelfies();
   bind('[data-emp]', 'click', (e) => { const id = e.currentTarget.dataset.emp; openPage(() => employeePage(id)); });
+  bind('[data-arch]', 'click', (e) => openArchiveFile(e.currentTarget.dataset.arch));
   bind('[data-reg]', 'click', (e) => reviewRegistration(S.data.people.find((x) => x.id === e.currentTarget.dataset.reg)));
 }
 
