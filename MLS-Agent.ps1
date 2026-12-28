@@ -23,7 +23,7 @@ function Log($m) {
 $mutex = New-Object System.Threading.Mutex($false, "Local\MLSAgent")
 if (-not $mutex.WaitOne(0)) { exit }
 
-$AgentVersion = '1.1'
+$AgentVersion = '1.3'
 $SelfPath = $PSCommandPath
 $SelfHash = (Get-FileHash -Path $SelfPath -Algorithm SHA256).Hash
 $lastSelfCheck = Get-Date
@@ -146,78 +146,148 @@ function Take-Shot($fg) {
 }
 
 # ---------- end-of-day report popup ----------
+# parse a time entry (1:30, 90m, 1.5h) into minutes
+function Parse-Min($t) {
+  $t = "$t".Trim().ToLower()
+  if ($t -match '^(\d{1,2})[:.](\d{1,2})$') { return [int]$matches[1] * 60 + [int]$matches[2] }
+  elseif ($t -match '^(\d+(\.\d+)?)\s*h') { return [int]([double]$matches[1] * 60) }
+  elseif ($t -match '^(\d+)\s*m?$') { return [int]$matches[1] }
+  return 0
+}
+function Fmt-Dur($m) { $m = [int]$m; if ($m -ge 60) { return ('{0}h {1:00}m' -f [math]::Floor($m / 60), ($m % 60)) } return "$m" + 'm' }
 function Show-Report($day, $name) {
+  $histFile  = Join-Path $DataDir 'task-history.txt'
+  $draftFile = Join-Path $DataDir ('draft-' + $env:USERNAME + '.json')
+
   $form = New-Object System.Windows.Forms.Form
-  $form.Text = 'MLS - Daily work report'
-  $form.Size = New-Object System.Drawing.Size(640, 560)
+  $form.Text = "MLS - Daily work report ($day)"
+  $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+  $form.ClientSize = New-Object System.Drawing.Size(600, 540)
   $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
   $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
+  $form.BackColor = [System.Drawing.Color]::White
   $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 
   $first = ($name -split ' ')[0]
   $lbl = New-Object System.Windows.Forms.Label
   $lbl.Text = "Hi $first, what did you work on today?`nAdd each task and the time it took. This replaces the daily Excel work report."
   if ($day -ne (Get-Date -Format 'yyyy-MM-dd')) { $lbl.Text = "Hi $first, your work report for $day was not sent.`nAdd each task and the time it took." }
-  $lbl.Location = New-Object System.Drawing.Point(16, 12); $lbl.Size = New-Object System.Drawing.Size(600, 44)
+  $lbl.Location = New-Object System.Drawing.Point(16, 14); $lbl.Size = New-Object System.Drawing.Size(568, 42)
   $form.Controls.Add($lbl)
 
   $grid = New-Object System.Windows.Forms.DataGridView
-  $grid.Location = New-Object System.Drawing.Point(16, 62); $grid.Size = New-Object System.Drawing.Size(592, 280)
+  $grid.Location = New-Object System.Drawing.Point(16, 60); $grid.Size = New-Object System.Drawing.Size(568, 240)
   $grid.AllowUserToAddRows = $true; $grid.RowHeadersVisible = $false; $grid.AutoSizeColumnsMode = 'Fill'
-  $c1 = New-Object System.Windows.Forms.DataGridViewTextBoxColumn; $c1.HeaderText = 'Task (client / project and what you did)'; $c1.FillWeight = 78
-  $c2 = New-Object System.Windows.Forms.DataGridViewTextBoxColumn; $c2.HeaderText = 'Time (e.g. 1:30 or 45m)'; $c2.FillWeight = 22
+  $grid.BackgroundColor = [System.Drawing.Color]::White; $grid.BorderStyle = 'FixedSingle'
+  $grid.EnableHeadersVisualStyles = $true; $grid.ColumnHeadersHeightSizeMode = 'DisableResizing'; $grid.AllowUserToResizeRows = $false
+  $c1 = New-Object System.Windows.Forms.DataGridViewTextBoxColumn; $c1.HeaderText = 'Task (client / project and what you did)'; $c1.FillWeight = 72
+  $c2 = New-Object System.Windows.Forms.DataGridViewTextBoxColumn; $c2.HeaderText = 'Time (1:30 or 45m)'; $c2.FillWeight = 28
   [void]$grid.Columns.Add($c1); [void]$grid.Columns.Add($c2)
   $form.Controls.Add($grid)
 
+  # suggest tasks the employee typed on earlier days
+  $hist = New-Object System.Windows.Forms.AutoCompleteStringCollection
+  try { if (Test-Path $histFile) { Get-Content $histFile -Encoding UTF8 | ForEach-Object { if ($_.Trim()) { [void]$hist.Add($_.Trim()) } } } } catch {}
+  $grid.add_EditingControlShowing({
+    param($src, $e)
+    if ($grid.CurrentCell -and $grid.CurrentCell.ColumnIndex -eq 0 -and ($e.Control -is [System.Windows.Forms.TextBox])) {
+      $e.Control.AutoCompleteMode = 'SuggestAppend'; $e.Control.AutoCompleteSource = 'CustomSource'; $e.Control.AutoCompleteCustomSource = $hist
+    }
+  })
+
   $nl = New-Object System.Windows.Forms.Label
   $nl.Text = 'Anything else (blockers, pending work, client feedback):'
-  $nl.Location = New-Object System.Drawing.Point(16, 352); $nl.Size = New-Object System.Drawing.Size(592, 22)
+  $nl.Location = New-Object System.Drawing.Point(16, 308); $nl.Size = New-Object System.Drawing.Size(568, 20)
   $form.Controls.Add($nl)
   $note = New-Object System.Windows.Forms.TextBox
-  $note.Multiline = $true; $note.Location = New-Object System.Drawing.Point(16, 376); $note.Size = New-Object System.Drawing.Size(592, 70)
+  $note.Multiline = $true; $note.Location = New-Object System.Drawing.Point(16, 330); $note.Size = New-Object System.Drawing.Size(568, 86)
   $form.Controls.Add($note)
+
+  $totalLbl = New-Object System.Windows.Forms.Label
+  $totalLbl.ForeColor = [System.Drawing.Color]::FromArgb(60, 60, 60)
+  $totalLbl.Location = New-Object System.Drawing.Point(16, 422); $totalLbl.Size = New-Object System.Drawing.Size(280, 22)
+  $form.Controls.Add($totalLbl)
 
   $err = New-Object System.Windows.Forms.Label
   $err.ForeColor = [System.Drawing.Color]::Firebrick
-  $err.Location = New-Object System.Drawing.Point(16, 452); $err.Size = New-Object System.Drawing.Size(360, 40)
+  $err.Location = New-Object System.Drawing.Point(16, 446); $err.Size = New-Object System.Drawing.Size(280, 46)
   $form.Controls.Add($err)
 
   $later = New-Object System.Windows.Forms.Button
-  $later.Text = 'Remind me in 15 min'; $later.Location = New-Object System.Drawing.Point(330, 470); $later.Size = New-Object System.Drawing.Size(150, 34)
+  $later.Text = 'Remind me in 15 min'; $later.Location = New-Object System.Drawing.Point(302, 468); $later.Size = New-Object System.Drawing.Size(150, 34)
   $later.DialogResult = 'Cancel'; $form.Controls.Add($later)
   $ok = New-Object System.Windows.Forms.Button
-  $ok.Text = 'Send report'; $ok.Location = New-Object System.Drawing.Point(488, 470); $ok.Size = New-Object System.Drawing.Size(120, 34)
-  $form.Controls.Add($ok); $form.AcceptButton = $null
+  $ok.Text = 'Send report'; $ok.Location = New-Object System.Drawing.Point(464, 468); $ok.Size = New-Object System.Drawing.Size(120, 34)
+  $form.Controls.Add($ok); $form.AcceptButton = $null; $form.CancelButton = $later
+
+  # live total of the time entered
+  $recalc = {
+    $tot = 0
+    foreach ($r in $grid.Rows) { if ($r.IsNewRow) { continue }; $tot += (Parse-Min $r.Cells[1].Value) }
+    $totalLbl.Text = 'Total entered: ' + (Fmt-Dur $tot)
+  }
+  $grid.add_CellEndEdit({ & $recalc })
+  $grid.add_UserDeletedRow({ & $recalc })
+
+  # bring back an unsent draft from earlier today
+  try {
+    if (Test-Path $draftFile) {
+      $d = Get-Content $draftFile -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ("$($d.day)" -eq $day) {
+        foreach ($it in $d.items) { [void]$grid.Rows.Add("$($it.task)", "$($it.time)") }
+        $note.Text = "$($d.note)"
+      }
+    }
+  } catch {}
+  & $recalc
 
   $timer = New-Object System.Windows.Forms.Timer
   $timer.Interval = 600000
   $timer.Add_Tick({ $timer.Stop(); $form.DialogResult = 'Cancel'; $form.Close() })
   $timer.Start()
+
   $script:reportItems = $null
   $script:reportNote = ''
+  $script:reportSent = $false
+
+  # keep what was typed if the window is closed without sending
+  $form.add_FormClosing({
+    if (-not $script:reportSent) {
+      try {
+        $rows = @()
+        foreach ($r in $grid.Rows) { if ($r.IsNewRow) { continue }; $task = "$($r.Cells[0].Value)".Trim(); if ($task) { $rows += @{ task = $task; time = "$($r.Cells[1].Value)".Trim() } } }
+        (@{ day = $day; items = $rows; note = $note.Text } | ConvertTo-Json -Depth 5 -Compress) | Set-Content $draftFile -Encoding UTF8
+      } catch {}
+    }
+  })
+
   $ok.Add_Click({
-    $items = @()
+    $items = @(); $newTasks = @()
     foreach ($r in $grid.Rows) {
       if ($r.IsNewRow) { continue }
-      $task = "$($r.Cells[0].Value)".Trim(); $t = "$($r.Cells[1].Value)".Trim().ToLower()
+      $task = "$($r.Cells[0].Value)".Trim(); $min = Parse-Min $r.Cells[1].Value
       if (-not $task) { continue }
-      $min = 0
-      if ($t -match '^(\d{1,2})[:.](\d{1,2})$') { $min = [int]$matches[1] * 60 + [int]$matches[2] }
-      elseif ($t -match '^(\d+(\.\d+)?)\s*h') { $min = [int]([double]$matches[1] * 60) }
-      elseif ($t -match '^(\d+)\s*m?') { $min = [int]$matches[1] }
       if ($min -le 0) { $err.Text = "Please enter the time for: $task"; return }
-      $items += @{ task = $task; minutes = $min }
+      $items += @{ task = $task; minutes = $min }; $newTasks += $task
     }
     if ($items.Count -eq 0) { $err.Text = 'Please add at least one task with its time.'; return }
     $script:reportItems = $items
     $script:reportNote = $note.Text
+    try {
+      foreach ($h in $newTasks) { if (-not $hist.Contains($h)) { [void]$hist.Add($h) } }
+      @($hist) | Select-Object -Last 200 | Set-Content $histFile -Encoding UTF8
+    } catch {}
+    $script:reportSent = $true
     $form.DialogResult = 'OK'; $form.Close()
   })
+
   [void]$form.ShowDialog()
   $timer.Stop(); $timer.Dispose()
   $form.Dispose()
   if ($script:reportItems) {
-    $sent = Send-OrQueue @{ op = 'report'; day = $day; items = $script:reportItems; note = $script:reportNote }
+    if (Send-OrQueue @{ op = 'report'; day = $day; items = $script:reportItems; note = $script:reportNote }) {
+      try { Remove-Item $draftFile -Force -ErrorAction SilentlyContinue } catch {}
+    }
     return $true
   }
   return $false
