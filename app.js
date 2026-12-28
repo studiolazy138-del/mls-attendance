@@ -2788,7 +2788,7 @@ function mgrMore() {
   mount(`<main class="screen">
     <h1 class="title">More</h1>
     <div class="card tight"><div class="row">${ic('user')}<div class="col" style="gap:2px"><p style="font-weight:700">${esc(S.me.name)}</p><p class="tiny muted">${esc(S.me.email)} · Manager</p></div></div></div>
-    ${menu([['team', 'users', 'Team', (S.data.registrations || []).length ? `${S.data.registrations.length} new` : ''], ['payroll', 'wallet', 'Payroll'], ['leavecal', 'cal', 'Leave calendar'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Employee Handbook'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password'], ['tour', 'info', 'App tour']])}
+    ${menu([['team', 'users', 'Team', (S.data.registrations || []).length ? `${S.data.registrations.length} new` : ''], ['work', 'chart', 'Work tracking'], ['payroll', 'wallet', 'Payroll'], ['leavecal', 'cal', 'Leave calendar'], ['holidays', 'cal', 'Holidays'], ['rules', 'book', 'Employee Handbook'], ['office', 'pin', 'Office Settings'], ['password', 'lock', 'Change Password'], ['tour', 'info', 'App tour']])}
     ${notifyCard()}
     ${themeCard()}
     ${installCard()}
@@ -2800,6 +2800,7 @@ function mgrMore() {
   bind('[data-go]', 'click', (e) => {
     const go = e.currentTarget.dataset.go;
     if (go === 'team') openPage(teamPage);
+    if (go === 'work') { S.wDay = todayStr(); openPage(workPage); }
     if (go === 'payroll') openPage(payrollPage);
     if (go === 'leavecal') { S.lcYm = monthOf(todayStr()); openPage(leaveCalendarPage); }
     if (go === 'holidays') openPage(holidaysPage);
@@ -2837,6 +2838,126 @@ function teamPage() {
   bind('[data-emp]', 'click', (e) => { const id = e.currentTarget.dataset.emp; openPage(() => employeePage(id)); });
   bind('[data-arch]', 'click', (e) => openArchiveFile(e.currentTarget.dataset.arch));
   bind('[data-reg]', 'click', (e) => reviewRegistration(S.data.people.find((x) => x.id === e.currentTarget.dataset.reg)));
+}
+
+/* ================= manager: PC work tracking ================= */
+const hmShort = (sec) => { const m = Math.round((Number(sec) || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
+const hm = (sec) => { const m = Math.round((Number(sec) || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+const seenAgo = (iso) => {
+  if (!iso) return 'never connected';
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  return m < 2 ? 'online now' : m < 60 ? `last seen ${m} min ago` : `last seen ${fmtDate(new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ }))}, ${fmtTime(iso)}`;
+};
+const lines = (t) => esc(t || '').replace(/\n/g, '<br>');
+async function workPage() {
+  const day = S.wDay || todayStr();
+  mountPage(`${pageHead('Work tracking')}<div class="center"><div class="spinner"></div></div>`);
+  const [ov, dv, sh] = await Promise.all([
+    sb.rpc('work_overview', { p_day: day }),
+    sb.from('work_devices').select('*').eq('active', true).order('created_at'),
+    sb.from('work_shots').select('id,user_id,taken_at,path,app,status,ai_text,ai_project,ai_category')
+      .gte('taken_at', `${day}T00:00:00+05:30`).lt('taken_at', `${addDays(day, 1)}T00:00:00+05:30`).order('taken_at').limit(1000)
+  ]);
+  if (S.page && S.page.render !== workPage) return;
+  const err = ov.error || dv.error || sh.error;
+  if (err) { mountPage(`${pageHead('Work tracking')}<div class="card bad"><p class="small">${esc(errMsg(err))}</p></div>`); return; }
+  S.wShots = sh.data || [];
+  const byUser = Object.fromEntries((ov.data || []).map((x) => [x.user_id, x]));
+  const emps = (S.data.employees || []).filter((p) => !p.removed_on && !(lastDayOf(p.id) && lastDayOf(p.id) < day));
+  const devs = dv.data || [];
+  const nameOf = (id) => (S.data.people.find((p) => p.id === id) || {}).name || 'Employee';
+
+  const card = (p) => {
+    const x = byUser[p.id];
+    const pcs = devs.filter((d) => d.kind === 'agent' && d.user_id === p.id);
+    if (!x) return `<div class="card"><div class="between"><p style="font-weight:700">${esc(p.name)}</p><span class="pill">No data</span></div>
+      <p class="small muted">${pcs.length ? 'No PC activity recorded for this day.' : 'MLS Agent is not installed on this employee’s PC yet.'}</p></div>`;
+    const rv = x.review, rep = x.report, shots = S.wShots.filter((s) => s.user_id === p.id);
+    const maxApp = Math.max(1, ...x.apps.map((a) => a.active_s));
+    const hrs = []; for (let h = 9; h <= 20; h++) { const r = x.hours.find((y) => y.h === h) || { active_s: 0, idle_s: 0 }; hrs.push({ h, ...r }); }
+    const score = rv && rv.match_score != null ? rv.match_score : null;
+    return `<div class="card">
+      <div class="between"><div class="col" style="gap:2px"><p style="font-weight:700">${esc(p.name)}</p><p class="tiny muted">${esc(p.job_title || '')}${x.first ? ` · PC ${x.first} – ${x.last}` : ''}</p></div>
+        ${score != null ? `<span class="pill ${score >= 75 ? 'green' : score >= 50 ? 'orange' : 'red'}">Report match ${score}%</span>` : rep ? '' : day < todayStr() || nowMin() >= 18 * 60 ? '<span class="pill red">No report</span>' : ''}</div>
+      <div class="grid3"><div class="stat"><b class="c-green">${hmShort(x.active_s)}</b><span>Active</span></div>
+        <div class="stat"><b class="c-orange">${hmShort(x.idle_s)}</b><span>Idle</span></div>
+        <div class="stat"><b>${rep ? hmShort(rep.items.reduce((n, i) => n + i.minutes, 0) * 60) : '—'}</b><span>Reported</span></div></div>
+      <p class="eyebrow">Activity by hour</p>
+      <div style="display:flex;gap:3px;align-items:flex-end;height:64px">${hrs.map((r) => `<div style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%" title="${r.h}:00 · active ${hm(r.active_s)}, idle ${hm(r.idle_s)}">
+        <div style="height:${Math.round(r.idle_s / 36)}%;background:var(--orange-bg)"></div><div style="height:${Math.round(r.active_s / 36)}%;background:var(--green);border-radius:3px 3px 0 0"></div></div>`).join('')}</div>
+      <div style="display:flex;gap:3px">${hrs.map((r) => `<span class="tiny muted" style="flex:1;text-align:center">${r.h > 12 ? r.h - 12 : r.h}</span>`).join('')}</div>
+      <p class="eyebrow">Time by app</p>
+      ${x.apps.map((a) => `<div class="col" style="gap:3px"><div class="between"><span class="small">${esc(a.app)}</span><span class="tiny muted">${hm(a.active_s)}</span></div>
+        <div style="height:6px;border-radius:3px;background:var(--surface2)"><div style="height:6px;border-radius:3px;width:${Math.round(a.active_s / maxApp * 100)}%;background:var(--accent)"></div></div></div>`).join('') || '<p class="small muted">—</p>'}
+      ${rv ? `<p class="eyebrow">AI summary</p><p class="small">${lines(rv.summary)}</p>
+        <p class="eyebrow">Report vs observed work</p><p class="small">${lines(rv.check_text)}</p>
+        <p class="eyebrow">Suggestions</p><p class="small">${lines(rv.tips)}</p>
+        <p class="tiny muted">Reviewed by MLS Brain at ${fmtTime(rv.generated_at)}.</p>`
+      : `<div class="card tight info"><p class="small">${x.shots_waiting ? `${x.shots_waiting} screenshot${x.shots_waiting > 1 ? 's are' : ' is'} waiting for MLS Brain. ` : ''}The AI review appears after 6:00 PM, once MLS Brain on your PC has processed the day.</p></div>`}
+      <p class="eyebrow">Employee’s report${rep ? ` · sent ${fmtTime(rep.submitted_at)}` : ''}</p>
+      ${rep ? `<div class="list">${rep.items.map((i) => `<div class="item"><p class="grow small">${esc(i.task)}</p><span class="tiny muted">${hm(i.minutes * 60)}</span></div>`).join('')}</div>
+        ${rep.note ? `<p class="small soft">${lines(rep.note)}</p>` : ''}` : '<p class="small muted">Not sent yet.</p>'}
+      ${shots.length ? `<button class="btn ghost" data-shots="${p.id}">${ic('cam', 18)}Screenshots (${shots.length})</button>` : ''}
+    </div>`;
+  };
+
+  mountPage(`${pageHead('Work tracking')}
+    <div class="between"><button class="btn ghost icon" id="wprev" aria-label="Previous day">${ic('left', 18)}</button>
+      <input type="date" id="wday" value="${day}" max="${todayStr()}" style="max-width:180px">
+      <button class="btn ghost icon" id="wnext" aria-label="Next day" ${day >= todayStr() ? 'disabled' : ''} style="transform:scaleX(-1)">${ic('left', 18)}</button></div>
+    ${emps.map(card).join('') || '<p class="small muted">No employees.</p>'}
+    <p class="eyebrow">PCs and MLS Brain</p>
+    <div class="list">${devs.map((d) => `<div class="item"><div class="thumb">${ic(d.kind === 'brain' ? 'chart' : 'brief', 20)}</div><div class="grow"><p class="name">${esc(d.name)}</p>
+      <p class="tiny muted">${d.kind === 'brain' ? 'MLS Brain (your PC)' : esc(nameOf(d.user_id))} · ${seenAgo(d.last_seen)}</p></div>
+      <button class="btn ghost small" data-rmdev="${d.id}">Remove</button></div>`).join('') || '<p class="small muted">No PCs added yet.</p>'}</div>
+    <div class="grid2"><button class="btn ghost" id="addpc">${ic('plus', 18)}Add PC</button><button class="btn ghost" id="addbrain">${ic('plus', 18)}Add MLS Brain</button></div>
+    <div class="card tight"><p class="tiny muted">MLS Agent records the app in use, active and idle time, and a screenshot every 5 minutes. Banking, payment, password and private-chat windows are never captured. Only you can see this page. Screenshots stay here for 7 days; the full archive is in your Google Drive.</p></div>`);
+  const go = (d) => { S.wDay = d; workPage(); };
+  bind('#wprev', 'click', () => go(addDays(day, -1)));
+  bind('#wnext', 'click', () => go(addDays(day, 1)));
+  bind('#wday', 'change', (e) => { if (e.target.value) go(e.target.value > todayStr() ? todayStr() : e.target.value); });
+  bind('[data-shots]', 'click', (e) => workShots(e.currentTarget.dataset.shots));
+  bind('#addpc', 'click', () => addWorkDevice('agent', emps));
+  bind('#addbrain', 'click', () => addWorkDevice('brain', emps));
+  bind('[data-rmdev]', 'click', async (e) => {
+    const { error } = await sb.rpc('work_remove_device', { p_id: e.currentTarget.dataset.rmdev });
+    if (error) return toast(errMsg(error), true);
+    toast('Removed. That PC can no longer send data.'); workPage();
+  });
+}
+function workShots(uid) {
+  const list = S.wShots.filter((s) => s.user_id === uid);
+  const m = openModal(`<h2 class="h2">Screenshots</h2><p class="tiny muted">Tap a time to view the screenshot (available for 7 days).</p>
+    <div class="list">${list.map((s) => `<button class="item" data-shot="${s.id}" ${s.status === 'removed' ? 'disabled' : ''}><div class="grow">
+      <p class="name">${fmtTime(s.taken_at)} · ${esc(s.app || '')}${s.ai_category ? ` <span class="pill">${esc(s.ai_category)}</span>` : ''}</p>
+      <p class="tiny muted">${esc(s.ai_text || (s.status === 'new' ? 'Waiting for MLS Brain.' : ''))}</p><div id="sh${s.id}"></div></div></button>`).join('')}</div>
+    <button class="btn primary" id="mx">Close</button>`);
+  bind('#mx', 'click', closeModal, m);
+  bind('[data-shot]', 'click', async (e) => {
+    const s = list.find((x) => String(x.id) === e.currentTarget.dataset.shot); const box = m.querySelector(`#sh${s.id}`);
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    const { data, error } = await sb.storage.from('work-shots').createSignedUrl(s.path, 600);
+    if (error || !data) return toast('This screenshot is no longer available here. It is saved in your Google Drive.', true);
+    box.innerHTML = `<img src="${data.signedUrl}" alt="Screenshot" style="width:100%;border-radius:8px;margin-top:8px">`;
+  }, m);
+}
+function addWorkDevice(kind, emps) {
+  const m = openModal(`<h2 class="h2">${kind === 'brain' ? 'Add MLS Brain' : 'Add PC'}</h2>
+    ${kind === 'agent' ? `<div class="field"><label for="wemp">Employee who uses this PC</label><select id="wemp">${emps.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>` : '<p class="small soft">MLS Brain runs on your own PC and reviews the work with the free local AI.</p>'}
+    <div class="field"><label for="wname">PC name</label><input id="wname" maxlength="60" placeholder="${kind === 'brain' ? 'Manager PC' : 'Design PC'}"></div>
+    <div id="wkey"></div>
+    <div class="grid2"><button class="btn ghost" id="mx">Close</button><button class="btn primary" id="wgo">Create key</button></div>`);
+  bind('#mx', 'click', () => { closeModal(); workPage(); }, m);
+  bind('#wgo', 'click', async (e) => {
+    e.currentTarget.disabled = true;
+    const { data, error } = await sb.rpc('work_new_device', { p_kind: kind, p_user: kind === 'agent' ? val('wemp') : null, p_name: val('wname').trim() || (kind === 'brain' ? 'Manager PC' : 'Office PC') });
+    if (error) { e.currentTarget.disabled = false; return toast(errMsg(error), true); }
+    e.currentTarget.remove();
+    m.querySelector('#wkey').innerHTML = `<div class="card warn"><p class="small"><b>Key for the installer</b> (shown only once):</p>
+      <input id="wk" readonly value="${esc(data)}" style="font-family:monospace;font-size:12px"><button class="btn ghost small" id="wcopy">Copy key</button>
+      <p class="tiny muted">Run “Install ${kind === 'brain' ? 'MLS Brain' : 'MLS Agent'}” on that PC and paste this key. Keep it private.</p></div>`;
+    bind('#wcopy', 'click', async () => { try { await navigator.clipboard.writeText(data); toast('Key copied'); } catch (_) { document.getElementById('wk').select(); } }, m);
+  }, m);
 }
 
 function holidaysPage() {
