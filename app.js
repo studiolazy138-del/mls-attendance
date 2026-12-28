@@ -2949,10 +2949,10 @@ function addWorkDevice(kind, emps) {
     <div class="grid2"><button class="btn ghost" id="mx">Close</button><button class="btn primary" id="wgo">Create key</button></div>`);
   bind('#mx', 'click', () => { closeModal(); workPage(); }, m);
   bind('#wgo', 'click', async (e) => {
-    e.currentTarget.disabled = true;
+    const btn = e.currentTarget; btn.disabled = true;
     const { data, error } = await sb.rpc('work_new_device', { p_kind: kind, p_user: kind === 'agent' ? val('wemp') : null, p_name: val('wname').trim() || (kind === 'brain' ? 'Manager PC' : 'Office PC') });
-    if (error) { e.currentTarget.disabled = false; return toast(errMsg(error), true); }
-    e.currentTarget.remove();
+    if (error) { btn.disabled = false; return toast(errMsg(error), true); }
+    btn.remove();
     m.querySelector('#wkey').innerHTML = `<div class="card warn"><p class="small"><b>Key for the installer</b> (shown only once):</p>
       <input id="wk" readonly value="${esc(data)}" style="font-family:monospace;font-size:12px"><button class="btn ghost small" id="wcopy">Copy key</button>
       <p class="tiny muted">Run “Install ${kind === 'brain' ? 'MLS Brain' : 'MLS Agent'}” on that PC and paste this key. Keep it private.</p></div>`;
