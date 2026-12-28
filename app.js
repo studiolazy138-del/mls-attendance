@@ -30,6 +30,12 @@ function istParts(ms) {
 const todayStr = () => { const p = istParts(nowMs()); return ymd(p.y, p.m, p.d); };
 const nowMin = () => { const p = istParts(nowMs()); return p.hh * 60 + p.mm; };
 const tmin = (t) => { if (!t) return null; const [h, m] = t.split(':'); return (+h) * 60 + (+m); };
+// missed punch: a request is allowed until the office end time on the next calendar day (24 hours)
+const punchOpen = (day) => { const t = todayStr(), d1 = addDays(day, 1); return t <= day || (t === d1 && nowMin() <= tmin(S.settings.end_time)); };
+// a past working day with a check-in but no check-out, no valid Missed punch request, and the 24-hour window closed
+const missedPunch = (a, reqs) => !!a && !!a.check_in_at && !a.check_out_at && !punchOpen(a.day) &&
+  !reqs.some((q) => q.kind === 'correction' && q.start_date === a.day && ['pending', 'approved'].includes(q.status));
+const trialDay0 = (day) => !!(S.settings && S.settings.rules_start) && day < S.settings.rules_start;
 function addDays(s, n) { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); }
 function isoDow(s) { const [y, m, d] = s.split('-').map(Number); const w = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return w === 0 ? 7 : w; }
 function daysBetween(a, b) { const t = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); }; return Math.round((t(b) - t(a)) / 864e5); }
@@ -128,7 +134,7 @@ const ERR = {
   SELFIE_MISSING: 'The photo could not be uploaded. Check your internet connection and try again.',
   NOT_IN: 'Please check in first.',
   ALREADY_OUT: 'You have already checked out today.',
-  CORRECTION_WINDOW: 'Corrections can be requested for the last 7 days only.',
+  CORRECTION_WINDOW: 'A missed punch must be requested within 24 hours (by the office closing time on the next day).',
   OUT_TIME_REQUIRED: 'For a past day, please enter both the check-in and check-out time.',
   NOT_CHECKED_IN: 'There is no check-in for this day. Choose “Both” and enter both times.',
   BAD_TIMES: 'Please check the times. Check-out must be after check-in and not in the future.',
@@ -617,7 +623,7 @@ function keyRulesHtml() {
     ]],
     ['Check-in', 'pin', [
       `Check in and check out <b>at the office only</b> (within ${st.radius_m || 100} m), with a selfie.`,
-      'Always check out before leaving. Forgot? Send a <b>Missed punch</b> request within 7 days.'
+      `Always check out before leaving. Forgot? Send a <b>Missed punch</b> request <b>within 24 hours</b> (by ${fmtT(st.end_time)} the next day). Otherwise a day without check-out counts as a <b>half day</b>.`
     ]],
     ['Leave', 'cal', [
       `<b>${st.paid_leaves_per_month || 1} paid leave per month</b>, only if applied at least <b>${st.paid_notice_days || 2} days in advance</b>. Otherwise it is unpaid.`,
@@ -806,7 +812,7 @@ const LEAVE_KINDS = ['leave', 'half_day_leave', 'emergency_leave'];
 function computeMonth(ym, att, reqs, since, until) {
   const st = S.settings, today = todayStr(), nm = nowMin();
   const r = { working: 0, present: 0, on_time: 0, late: 0, half: 0, paid: 0, unpaid: 0, absent: 0, earlyNoInfo: 0, sandwich: 0, notEmployed: 0, halfLeave: 0,
-    pre: 0, lateRules: 0, earlyRules: 0, trialAbsent: 0, trialHalf: 0, days: {} };
+    pre: 0, lateRules: 0, earlyRules: 0, trialAbsent: 0, trialHalf: 0, missedPunch: 0, days: {} };
   // trial: days before rules_start are recorded but carry no penalty; days before tracking_start were not tracked in the app
   const rulesStart = st.rules_start || '', trackStart = st.tracking_start || '';
   const trialDay = (s) => !!rulesStart && s < rulesStart;
@@ -849,6 +855,8 @@ function computeMonth(ym, att, reqs, since, until) {
       if (a.early_leave && !a.informed) r.earlyNoInfo++;
       // early check-out without any leave that day: 2 allowed per month, every 3rd counts as a half day (from rules_start)
       if (a.early_leave && a.check_out_at && !lv && !trialDay(s)) r.earlyRules++;
+      // no check-out and no Missed punch request within 24 hours: one half day (from rules_start)
+      if (!trialDay(s) && missedPunch(a, reqs)) r.missedPunch++;
       r.days[s] = a.status;
       if (lv && lv.half) { r.halfLeave++; if (lv.paid) r.paid += 0.5; else r.unpaid += 0.5; }
     } else if (trackStart && s < trackStart) { r.present++; r.pre++; r.days[s] = 'pre'; }
@@ -857,7 +865,7 @@ function computeMonth(ym, att, reqs, since, until) {
   }
   r.latePenalty = Math.floor(r.lateRules / st.lates_per_halfday);
   r.earlyPenalty = Math.floor(r.earlyRules / (Number(st.earlies_per_halfday) || 3));
-  r.halfTotal = r.half + r.latePenalty + r.earlyPenalty;
+  r.halfTotal = r.half + r.latePenalty + r.earlyPenalty + r.missedPunch;
   r.cutDays = Math.round((r.absent + r.unpaid + r.sandwich + 0.5 * r.halfTotal) * 10) / 10;
   r.payCutDays = Math.round((r.cutDays + r.notEmployed) * 10) / 10;
   return r;
@@ -1123,6 +1131,9 @@ function empHome() {
   if (isBirthday(S.me.dob, today)) banners.push(`<div class="card warn"><div class="row">${ic('gift')}<p><b>Happy Birthday, ${esc(firstName(S.me.name))}!</b><br><span class="small soft">Wishing you a wonderful year ahead. — Team Mr Lazy Studio</span></p></div></div>`);
   if (hol) banners.push(`<div class="card warn"><p class="eyebrow c-accent">${esc(hol.name)}</p><p>${esc(hol.wish || `Warm wishes on ${hol.name}.`)}</p></div>`);
   else if (tomorrowHol) banners.push(`<div class="card warn"><p class="eyebrow c-accent">Holiday tomorrow</p><p>${esc(tomorrowHol.message || `The office will be closed tomorrow for ${tomorrowHol.name}.`)}</p></div>`);
+  { const y = (S.data.att || []).filter((a) => a.day < today && a.check_in_at && !a.check_out_at && punchOpen(a.day) &&
+      !S.data.reqs.some((q) => q.kind === 'correction' && q.start_date === a.day && ['pending', 'approved'].includes(q.status))).pop();
+    if (y) banners.push(`<button class="item unread" id="mpgo" data-day="${y.day}">${ic('clock')}<span class="grow"><span class="name">No check-out on ${fmtDate(y.day)}</span><span class="tiny muted">Send a Missed punch request by ${fmtT(st.end_time)} today${trialDay0(y.day) ? '' : ', otherwise it counts as a half day'}.</span></span>${ic('right', 18)}</button>`); }
   if (S.state.face_status === 'pending') banners.push(`<div class="card info"><div class="row">${ic('face')}<p class="small">Your face registration is awaiting manager approval. You can check in once it is approved.</p></div></div>`);
   const unread = unreadCount();
   if (unread) banners.push(`<button class="item unread" data-tab="notices">${ic('bell')}<span class="grow"><span class="name">${unread} new notice${unread > 1 ? 's' : ''}</span></span>${ic('right', 18)}</button>`);
@@ -1152,7 +1163,7 @@ function empHome() {
     </div>
     ${inProbation(S.me) ? `<p class="tiny muted">On probation until ${fmtLong(S.me.probation_until)}. Paid leave starts after probation.</p>` : ''}
     ${m.sandwich ? `<p class="small c-orange">${m.sandwich} Sunday${m.sandwich > 1 ? 's' : ''} counted under the sandwich rule this month.</p>` : ''}
-    ${m.halfTotal ? `<p class="small c-orange">${m.halfTotal} half day${m.halfTotal > 1 ? 's' : ''} this month${m.latePenalty || m.earlyPenalty ? ` (${[m.latePenalty ? `${m.latePenalty} from late arrivals` : '', m.earlyPenalty ? `${m.earlyPenalty} from leaving early` : ''].filter(Boolean).join(', ')})` : ''}.</p>` : ''}
+    ${m.halfTotal ? `<p class="small c-orange">${m.halfTotal} half day${m.halfTotal > 1 ? 's' : ''} this month${m.latePenalty || m.earlyPenalty || m.missedPunch ? ` (${[m.latePenalty ? `${m.latePenalty} from late arrivals` : '', m.earlyPenalty ? `${m.earlyPenalty} from leaving early` : '', m.missedPunch ? `${m.missedPunch} from missed check-out` : ''].filter(Boolean).join(', ')})` : ''}.</p>` : ''}
   </main>${empTabs()}`);
 
   const tick = () => { const p = istParts(nowMs()); const el = document.getElementById('clk'); if (el) el.textContent = `${((p.hh + 11) % 12) + 1}:${pad(p.mm)} ${p.hh >= 12 ? 'PM' : 'AM'}`; };
@@ -1163,6 +1174,21 @@ function empHome() {
   if (tourDue()) setTimeout(() => { if (tourDue()) startTour(); }, 600);
   bind('#cout', 'click', doCheckOut);
   bind('#sign', 'click', () => openPage(() => summaryPage(toSign)));
+  bind('#mpgo', 'click', (e) => { S.req = { kind: 'correction', start: e.currentTarget.dataset.day, end: '', time: '', reason: '', half: '', punch: 'out' }; S.tab = 'requests'; render(); window.scrollTo(0, 0); });
+  // the day before rules_start: one-time reminder that all rules apply from tomorrow
+  if (st.rules_start && today === addDays(st.rules_start, -1) && !S.rsPopup && !tourDue()) {
+    const key = `mls_rules_start_${S.me.id}_${st.rules_start}`;
+    let seen = false; try { seen = !!localStorage.getItem(key); } catch (_) { /* ignore */ }
+    if (!seen) {
+      S.rsPopup = true;
+      const m2 = openModal(`<p class="eyebrow c-accent">Important</p><h2 class="h2">All office rules apply from tomorrow</h2>
+        <p class="soft">From <b>${fmtLong(st.rules_start)}</b>, every office rule of Mr Lazy Studio applies in full: late marks, half days, early check-outs, missed punch, leave and salary deductions. The trial period ends today.</p>
+        <div class="card warn"><p class="small"><b>Please follow the rules carefully.</b> No excuses will be accepted later.</p></div>
+        ${keyRulesHtml()}
+        <button class="btn primary" id="rsok">I understand</button>`);
+      bind('#rsok', 'click', () => { try { localStorage.setItem(key, '1'); } catch (_) { /* ignore */ } closeModal(); }, m2);
+    }
+  }
   bind('[data-go-pay]', 'click', () => openPage(salaryPage));
   bind('[data-go-resign]', 'click', () => openPage(resignPage));
 }
@@ -1286,8 +1312,8 @@ function empRequests() {
          <div class="field"><label for="re">To</label><input type="date" id="re" min="${esc(r.start || today)}" value="${esc(r.end || r.start)}"></div></div>
          <div id="prev">${leavePreview()}</div>`
       : r.kind === 'correction'
-      ? `<p class="tiny muted">Forgot to check in or check out, or the app did not work? Request a correction for any of the last 7 days. The manager will review it.</p>
-         <div class="field"><label for="rs">Date</label><input type="date" id="rs" min="${addDays(today, -7)}" max="${today}" value="${esc(r.start)}"></div>
+      ? `<p class="tiny muted">Forgot to check in or check out, or the app did not work? Send this request within 24 hours (by ${fmtT(S.settings.end_time)} the next day). The manager will review it. A day without check-out and without a request counts as a half day.</p>
+         <div class="field"><label for="rs">Date</label><input type="date" id="rs" min="${punchOpen(addDays(today, -1)) ? addDays(today, -1) : today}" max="${today}" value="${esc(r.start)}"></div>
          <div class="chips" role="group" aria-label="What was missed">${Object.entries(PUNCH).map(([k, l]) => `<button class="chip ${r.punch === k ? 'on' : ''}" data-punch="${k}">${l}</button>`).join('')}</div>
          <div class="grid2">${r.punch !== 'out' ? `<div class="field"><label for="ri">Check-in time</label><input type="time" id="ri" value="${esc(r.tin || '')}"></div>` : ''}
          ${r.punch !== 'in' ? `<div class="field"><label for="ro">Check-out time</label><input type="time" id="ro" value="${esc(r.tout || '')}"></div>` : ''}</div>`
@@ -1427,7 +1453,7 @@ async function summaryPage(ym, fromList) {
   const m = await summaryData(ym);
   if (!S.page) return;
   const s = (S.data.signoffs || []).find((x) => x.month.slice(0, 7) === ym);
-  const rows = [['Working days', m.working], ['Present', m.present], ['On time', m.on_time], ['Late arrivals', m.late], ['Half days', `${m.halfTotal}${m.latePenalty ? ` (incl. ${m.latePenalty} for late arrivals)` : ''}${m.earlyPenalty ? ` (incl. ${m.earlyPenalty} for leaving early)` : ''}`],
+  const rows = [['Working days', m.working], ['Present', m.present], ['On time', m.on_time], ['Late arrivals', m.late], ['Half days', `${m.halfTotal}${m.latePenalty ? ` (incl. ${m.latePenalty} for late arrivals)` : ''}${m.earlyPenalty ? ` (incl. ${m.earlyPenalty} for leaving early)` : ''}${m.missedPunch ? ` (incl. ${m.missedPunch} for missed check-out)` : ''}`],
     ['Paid leave', m.paid], ['Unpaid leave', m.unpaid], ['Absent without leave', m.absent], ['Early departures (not informed)', m.earlyNoInfo], ['Deduction days', m.cutDays]];
   mountPage(`${pageHead(monthLabel(ym))}
     <div class="tablebox"><table class="table"><tbody>${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${v}</b></td></tr>`).join('')}</tbody></table></div>
@@ -2735,10 +2761,10 @@ function mgrReport() {
   bind('#csv', 'click', () => downloadCsv(rows));
 }
 function downloadCsv(rows) {
-  const head = ['Name', 'Email', 'Job title', 'Working days', 'Present', 'On time', 'Late', 'Half day (after cut-off)', 'Half day (late rule)', 'Paid leave', 'Unpaid leave', 'Absent without leave', 'Sundays counted (sandwich)', 'Working days not employed', 'Early departures (not informed)', 'Deduction days', 'Monthly salary', 'Salary deduction', 'Net salary', 'Signed by employee'];
+  const head = ['Name', 'Email', 'Job title', 'Working days', 'Present', 'On time', 'Late', 'Half day (after cut-off)', 'Half day (late rule)', 'Half day (early rule)', 'Half day (missed punch)', 'Paid leave', 'Unpaid leave', 'Absent without leave', 'Sundays counted (sandwich)', 'Working days not employed', 'Early departures (not informed)', 'Deduction days', 'Monthly salary', 'Salary deduction', 'Net salary', 'Signed by employee'];
   const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
   const lines = [head.map(q).join(',')].concat(rows.map(({ p, m, signed }) =>
-    { const c = salaryCalc(p.salary, m.payCutDays); return [p.name, p.email, p.job_title || '', m.working, m.present, m.on_time, m.late, m.half, m.latePenalty, fmtN(m.paid), fmtN(m.unpaid), m.absent, m.sandwich, m.notEmployed, m.earlyNoInfo, m.payCutDays, p.salary || '', c.deduction, c.net, signed ? 'Yes' : 'No'].map(q).join(','); }));
+    { const c = salaryCalc(p.salary, m.payCutDays); return [p.name, p.email, p.job_title || '', m.working, m.present, m.on_time, m.late, m.half, m.latePenalty, m.earlyPenalty, m.missedPunch, fmtN(m.paid), fmtN(m.unpaid), m.absent, m.sandwich, m.notEmployed, m.earlyNoInfo, m.payCutDays, p.salary || '', c.deduction, c.net, signed ? 'Yes' : 'No'].map(q).join(','); }));
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `MLS-attendance-${S.ym}.csv`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
