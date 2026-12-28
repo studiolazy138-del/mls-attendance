@@ -1,0 +1,20 @@
+{
+  "version": "1.1",
+  "files": [
+    {
+      "name": "MLS-Agent.ps1",
+      "path": "MLS-Agent.ps1",
+      "sha256": "f523ba6dc3a119171e9913334e340a0d31e69ca686480b9d81b5ea8ce963e7c0"
+    },
+    {
+      "name": "launch.vbs",
+      "path": "launch.vbs",
+      "sha256": "216f06e5876c0c10d55ddf49f84e634aa67a1656a7eb9d9873e67a4a1b439b7e"
+    },
+    {
+      "name": "MLS-Agent-Update.ps1",
+      "path": "MLS-Agent-Update.ps1",
+      "sha256": "7426e4e4aeba3dc1c5cd3516c6b76caf15093778deb361bcdb77abcd9e373dea"
+    }
+  ]
+}
