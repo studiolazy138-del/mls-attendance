@@ -1,8 +1,8 @@
 // MLS Attendance service worker.
 // Network-first for app files, so every update reaches phones on the next open.
-const CACHE = 'mls-shell-v17';
+const CACHE = 'mls-shell-v18';
 const FACE_CACHE = 'mls-face-v1'; // face-check library and models (versioned URL, safe to keep)
-const SHELL = ['./', 'index.html', 'styles.css?v=17', 'app.js?v=17', 'config.js?v=17',
+const SHELL = ['./', 'index.html', 'styles.css?v=18', 'app.js?v=18', 'config.js?v=18',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo-white.png'];
 
 self.addEventListener('install', (e) => {
@@ -41,7 +41,6 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let data = {};
   try { data = e.data ? e.data.json() : {}; } catch (_) { data = { body: e.data && e.data.text() }; }
-  // Shown by the phone even when the app is closed; uses the phone's default sound and vibration.
   e.waitUntil(self.registration.showNotification(data.title || 'Mr Lazy Studio', {
     body: data.body || '', icon: 'icons/icon-192.png', badge: 'icons/logo-white.png',
     tag: data.tag ? `mls-${data.tag}-${Date.now()}` : undefined, renotify: true, silent: false,

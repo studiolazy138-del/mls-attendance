@@ -2136,6 +2136,7 @@ async function loadManager() {
   S.data.team = S.data.employees.filter((x) => x.active && !(lastDayOf(x.id) && lastDayOf(x.id) < today2) && !(x.joined_on && x.joined_on > today2));
   S.data.registrations = p.data.filter((x) => x.role === 'employee' && x.status === 'pending');
   syncExitArchives();
+  try { const wr = await sb.rpc('work_today_reports'); S.data.workToday = wr.error ? [] : (wr.data || []); } catch (_) { S.data.workToday = []; }
 }
 // employees who worked at any point in the month
 function monthStaff(ym) {
@@ -2318,6 +2319,14 @@ function mgrToday() {
       <div class="stat"><b class="c-red">${cnt('absent')}</b><span>Not in</span></div>
     </div>
     ${pend ? `<button class="item unread" data-tab="approvals">${ic('check')}<span class="grow"><span class="name">${pend} item${pend > 1 ? 's' : ''} awaiting approval</span></span>${ic('right', 18)}</button>` : ''}
+    ${(S.data.workToday && S.data.workToday.length) ? `
+    <p class="eyebrow">Work reports today</p>
+    <div class="list">${S.data.workToday.map((r) => { const t = Number(r.total_minutes) || 0; const tstr = t >= 60 ? `${Math.floor(t / 60)}h ${t % 60}m` : `${t}m`; return `
+      <button class="item" data-worktoday="1">
+        <div class="thumb">${ic('chart', 20)}</div>
+        <div class="grow"><p class="name">${esc(r.name)}</p><p class="tiny muted">${esc(r.summary || `${r.task_count || 0} task${(r.task_count || 0) === 1 ? '' : 's'}`)}</p></div>
+        <span class="pill">${tstr}</span>
+      </button>`; }).join('')}</div>` : ''}
     <p class="eyebrow">Team</p>
     <div class="list">${states.map(({ p, s }) => `
       <button class="item" data-person="${p.id}">
@@ -2328,6 +2337,7 @@ function mgrToday() {
   </main>${mgrTabs()}`);
   fillSelfies();
   bind('[data-person]', 'click', (e) => openPersonDay(e.currentTarget.dataset.person, today));
+  bind('[data-worktoday]', 'click', () => { S.wDay = today; openPage(workPage); });
   if (tourDue()) setTimeout(() => { if (tourDue()) startTour(); }, 600);
 }
 
