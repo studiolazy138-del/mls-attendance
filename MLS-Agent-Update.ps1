@@ -38,5 +38,9 @@ try {
   # replace only after every file downloaded and verified
   foreach ($c in $changed) { Move-Item -Path $c.tmp -Destination $c.dest -Force }
   if ($changed.Count) { Log ("updated to {0}: {1}" -f $man.version, (($changed | ForEach-Object { $_.name }) -join ', ')) }
+  # Keep the install readable and runnable by the logged-in user. A file moved in from %TEMP%
+  # keeps SYSTEM-only permissions, which stops the agent (and the logon task) from launching it.
+  # Re-granting every cycle self-heals any permission strip within the hour. (Users = *S-1-5-32-545)
+  try { & icacls "$AppDir" /grant "*S-1-5-32-545:(OI)(CI)(RX)" /T 2>$null | Out-Null } catch {}
   if ($current -ne "$($man.version)") { Set-Content $verFile "$($man.version)" -Encoding UTF8 }
 } catch { Log "update check failed: $($_.Exception.Message)" }

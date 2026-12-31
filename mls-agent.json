@@ -1,5 +1,5 @@
 {
-  "version": "1.3",
+  "version": "1.4",
   "files": [
     {
       "name": "MLS-Agent.ps1",
@@ -14,7 +14,7 @@
     {
       "name": "MLS-Agent-Update.ps1",
       "path": "MLS-Agent-Update.ps1",
-      "sha256": "7426e4e4aeba3dc1c5cd3516c6b76caf15093778deb361bcdb77abcd9e373dea"
+      "sha256": "93f55bf0da7e624f4fd558ecb1ce61158504ecb4d0c8f8623f81218498441f52"
     }
   ]
 }
